@@ -51,6 +51,11 @@ class Reporter:
         filename: str,
     ) -> Path:
         """Grouped bar chart (e.g. coverage by number of gold tables, per method)."""
+        import os
+
+        # Notebooks (e.g. Colab) export an inline MPLBACKEND that our venv cannot
+        # load; matplotlib fails at import, so force a file-only backend first.
+        os.environ["MPLBACKEND"] = "Agg"
         import matplotlib
 
         matplotlib.use("Agg")
