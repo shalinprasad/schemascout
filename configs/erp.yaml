@@ -1,1 +1,2 @@
-# erp config — filled in when the erp loader lands.
+# Synthetic ERP showcase (merged over default.yaml).
+dataset: erp

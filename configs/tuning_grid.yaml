@@ -1,0 +1,3 @@
+# Grids from docs/spec.md Phase 2 (used by scripts/tune.py on the tune split only).
+beta: [0.0, 0.25, 0.5, 0.75, 1.0]
+fk_lambda: [0.0, 0.1, 0.2, 0.3]

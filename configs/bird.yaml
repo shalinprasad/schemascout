@@ -1,1 +1,2 @@
-# bird config — filled in when the bird loader lands.
+# Pooled BIRD dev benchmark (merged over default.yaml).
+dataset: bird_dev_pooled

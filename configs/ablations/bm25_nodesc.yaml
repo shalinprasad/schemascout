@@ -1,0 +1,4 @@
+# X1: BM25 without column descriptions.
+retriever: bm25
+table_doc: {descriptions: false}
+structure: {fk_lambda: 0.0, join_path: false}

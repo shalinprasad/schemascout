@@ -1,0 +1,3 @@
+# X3: fusion + FK neighbour bonus, no join-path expansion.
+retriever: state_aware
+structure: {join_path: false}

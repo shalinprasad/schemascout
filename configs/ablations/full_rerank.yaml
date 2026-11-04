@@ -1,0 +1,4 @@
+# X6: full + cross-encoder rerank of the top m.
+retriever: state_aware
+structure: {join_path: true}
+rerank: {enabled: true}

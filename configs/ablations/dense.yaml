@@ -1,0 +1,3 @@
+# X1/X2 baseline: dense bi-encoder, question only.
+retriever: dense
+structure: {fk_lambda: 0.0, join_path: false}

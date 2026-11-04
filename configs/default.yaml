@@ -2,7 +2,7 @@
 dataset: bird_dev_pooled      # or erp
 retriever: state_aware        # bm25 | dense | concat_evidence | state_aware
 embed_model: BAAI/bge-small-en-v1.5
-table_doc: {descriptions: true, samples: 3, fk_neighbors: true}
+table_doc: {descriptions: true, samples: 3, fk_neighbors: true, max_neighbors: 8}
 fusion: {beta: 0.5, gamma: 0.5}   # tuned later
 structure: {fk_lambda: 0.2, join_path: true}
 rerank: {enabled: false, model: BAAI/bge-reranker-base, depth: 20}

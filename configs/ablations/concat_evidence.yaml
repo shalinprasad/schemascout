@@ -1,0 +1,3 @@
+# X2 control: q + evidence embedded as one string.
+retriever: concat_evidence
+structure: {fk_lambda: 0.0, join_path: false}

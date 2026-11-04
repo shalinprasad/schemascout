@@ -1,0 +1,6 @@
+# Written by scripts/tune.py from the BIRD tune split; see results/tuning/bird_tune.json.
+# gamma is not tuned (no SQL errors in retrieval-only runs).
+fusion:
+  beta: 0.25
+structure:
+  fk_lambda: 0.0

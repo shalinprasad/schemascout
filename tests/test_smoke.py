@@ -54,8 +54,19 @@ def test_imports(name: str) -> None:
 def test_default_config_has_spec_keys() -> None:
     cfg = load_default_config()
     expected = {
-        "dataset", "retriever", "embed_model", "table_doc", "fusion", "structure",
-        "rerank", "k", "m", "agent", "llm", "exec", "seed",
+        "dataset",
+        "retriever",
+        "embed_model",
+        "table_doc",
+        "fusion",
+        "structure",
+        "rerank",
+        "k",
+        "m",
+        "agent",
+        "llm",
+        "exec",
+        "seed",
     }
     assert expected <= cfg.keys()
     assert cfg["llm"]["temperature"] == 0

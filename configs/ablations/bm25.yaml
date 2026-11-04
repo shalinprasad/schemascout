@@ -1,0 +1,3 @@
+# X1 baseline: BM25, question only, no FK structure.
+retriever: bm25
+structure: {fk_lambda: 0.0, join_path: false}
