@@ -1,0 +1,14 @@
+# Default config (docs/spec.md section 7.3).
+dataset: bird_dev_pooled      # or erp
+retriever: state_aware        # bm25 | dense | concat_evidence | state_aware
+embed_model: BAAI/bge-small-en-v1.5
+table_doc: {descriptions: true, samples: 3, fk_neighbors: true}
+fusion: {beta: 0.5, gamma: 0.5}   # tuned later
+structure: {fk_lambda: 0.2, join_path: true}
+rerank: {enabled: false, model: BAAI/bge-reranker-base, depth: 20}
+k: 5
+m: 20
+agent: {max_calls: 3, mode: re_retrieve}  # or frozen
+llm: {model: qwen2.5-coder:3b, temperature: 0, timeout_s: 120}
+exec: {timeout_s: 10, max_rows: 1000}
+seed: 42

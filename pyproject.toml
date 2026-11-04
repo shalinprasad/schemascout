@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "schemascout"
+version = "0.1.0"
+description = "Agentic text-to-SQL with state-aware schema retrieval for large enterprise schemas"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    # Retrieval
+    "bm25s",
+    "sentence-transformers",
+    "faiss-cpu",
+    # SQL + graph
+    "sqlglot",
+    "networkx",
+    # Agent
+    "langgraph",
+    "langchain-ollama",
+    # Config, CLI, data
+    "pydantic>=2",
+    "pyyaml",
+    "typer",
+    "rich",
+    "pandas",
+    "numpy",
+    # Intel Macs: the last torch wheel is 2.2.2, which was built against NumPy 1.x.
+    "numpy<2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    # transformers 5.x no longer works with torch 2.2.
+    "transformers<5; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "scipy",
+    "faker",
+    # Demo
+    "streamlit",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/schemascout"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Heavy tests (model downloads, Ollama) are skipped unless asked for: `pytest -m slow`.
+addopts = "-m 'not slow'"
+markers = [
+    "slow: needs downloaded models; run with `pytest -m slow`",
+    "needs_ollama: needs a running Ollama server with the configured model",
+]
