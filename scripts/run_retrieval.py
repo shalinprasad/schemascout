@@ -26,6 +26,7 @@ def main(
     tuned: str = typer.Option("configs/tuned.yaml", help="Merged if the file exists"),
     methods: str = typer.Option(DEFAULT_METHODS, help="Comma list of configs/ablations names"),
     split: str = typer.Option("", help="Default: test for BIRD, all for ERP"),
+    rerank_device: str = typer.Option("", help="cuda to run the cross-encoder on a GPU"),
 ) -> None:
     base = Config.load(config)
     split = split or ("all" if base.dataset == "erp" else "test")
@@ -38,7 +39,8 @@ def main(
     ev_cache = {e.qid: evidence.get(e) for e in examples}  # same P for every method
 
     for method in methods.split(","):
-        cfg = Config.load(config, tuned_path, f"configs/ablations/{method}.yaml")
+        extra = {"rerank.device": rerank_device} if rerank_device else {}
+        cfg = Config.load(config, tuned_path, f"configs/ablations/{method}.yaml", **extra)
         catalog = load_catalog(cfg)
         pipe = RetrievalPipeline(cfg, catalog, encoder)
         rows = evaluate_retrieval(pipe, examples, lambda e: ev_cache[e.qid], cfg.eval.ks)

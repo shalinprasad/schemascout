@@ -50,7 +50,7 @@ class RetrievalPipeline:
         self.fk = FKScorer(self.graph, cfg.structure.fk_lambda)
         self.expander = JoinPathExpander(self.graph, catalog, cfg.structure.max_path_hops)
         self.reranker = (
-            CrossEncoderReranker(cfg.rerank.model, self.docs, cfg.rerank.depth)
+            CrossEncoderReranker(cfg.rerank.model, self.docs, cfg.rerank.depth, cfg.rerank.device)
             if cfg.rerank.enabled
             else None
         )

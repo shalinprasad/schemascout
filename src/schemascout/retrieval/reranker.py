@@ -9,10 +9,13 @@ from schemascout.retrieval.base import rerank_in_place
 class CrossEncoderReranker:
     """Replace the scores of the top `depth` tables with cross-encoder scores."""
 
-    def __init__(self, model_name: str, docs: dict[str, str], depth: int = 20) -> None:
+    def __init__(
+        self, model_name: str, docs: dict[str, str], depth: int = 20, device: str = "cpu"
+    ) -> None:
         self.model_name = model_name
         self.docs = docs
         self.depth = depth
+        self.device = device
         self._model = None
 
     @property
@@ -20,7 +23,7 @@ class CrossEncoderReranker:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(self.model_name, device="cpu")
+            self._model = CrossEncoder(self.model_name, device=self.device)
         return self._model
 
     def rerank(self, state: State, ranking: list[ScoredTable]) -> list[ScoredTable]:

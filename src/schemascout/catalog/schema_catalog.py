@@ -10,6 +10,17 @@ from pathlib import Path
 
 from schemascout.models import Column, ForeignKey, Table
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _portable(path: Path) -> str:
+    """Path relative to the repo root when it lies inside it, else absolute."""
+    p = Path(path).resolve()
+    try:
+        return str(p.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(p)
+
 
 def table_id(db_id: str, name: str) -> str:
     """Canonical table id: lowercase `db_id.table_name`."""
@@ -146,8 +157,10 @@ class SchemaCatalog:
 
     def save(self, path: str | Path) -> None:
         """Write the catalog as JSON (so scripts skip re-reading big SQLite files)."""
+        # Paths inside the repo are stored relative to it, so a cached catalog keeps
+        # working when the project is copied to another machine (e.g. Colab).
         data = {
-            "db_paths": {k: str(v) for k, v in self.db_paths.items()},
+            "db_paths": {k: _portable(v) for k, v in self.db_paths.items()},
             "tables": [t.model_dump() for t in self.tables()],
         }
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -157,7 +170,10 @@ class SchemaCatalog:
     def load(cls, path: str | Path) -> SchemaCatalog:
         data = json.loads(Path(path).read_text())
         cat = cls()
-        cat.db_paths = {k: Path(v) for k, v in data["db_paths"].items()}
+        cat.db_paths = {
+            k: Path(v) if Path(v).is_absolute() else REPO_ROOT / v
+            for k, v in data["db_paths"].items()
+        }
         for t in data["tables"]:
             table = Table.model_validate(t)
             cat._tables[table.id] = table

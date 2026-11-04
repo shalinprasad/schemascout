@@ -41,6 +41,8 @@ class RerankCfg(BaseModel):
     enabled: bool = False
     model: str = "BAAI/bge-reranker-base"
     depth: int = 20
+    # "cuda" on a GPU machine; the bi-encoder always stays on CPU so rankings match.
+    device: str = "cpu"
 
 
 class AgentCfg(BaseModel):

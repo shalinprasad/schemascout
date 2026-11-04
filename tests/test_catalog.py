@@ -150,3 +150,16 @@ def test_erp_generator_small_is_deterministic(tmp_path: Path) -> None:
         json.loads((tmp_path / "d.json").read_text())["cust_mst"]["description"]
         == "Customer master"
     )
+
+
+def test_catalog_paths_portable(tmp_path: Path) -> None:
+    from schemascout.catalog.schema_catalog import REPO_ROOT
+
+    cat = SchemaCatalog()
+    cat.db_paths = {"erp": REPO_ROOT / "data" / "erp" / "erp.sqlite", "x": tmp_path / "x.sqlite"}
+    cat.save(tmp_path / "c.json")
+    saved = json.loads((tmp_path / "c.json").read_text())["db_paths"]
+    assert saved["erp"] == "data/erp/erp.sqlite" and Path(saved["x"]).is_absolute()
+    assert (
+        SchemaCatalog.load(tmp_path / "c.json").db_paths["erp"] == REPO_ROOT / "data/erp/erp.sqlite"
+    )
