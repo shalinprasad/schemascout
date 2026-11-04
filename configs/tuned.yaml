@@ -1,4 +1,5 @@
-# Written by scripts/tune.py from the BIRD tune split; see results/tuning/bird_tune.json.
+# Written by scripts/tune.py from the BIRD tune split.
+# All trials: results/tuning/bird_tune.json.
 # gamma is not tuned (no SQL errors in retrieval-only runs).
 fusion:
   beta: 0.25
