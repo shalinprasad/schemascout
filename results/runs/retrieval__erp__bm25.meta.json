@@ -1,0 +1,134 @@
+{
+  "config": {
+    "dataset": "erp",
+    "retriever": "bm25",
+    "embed_model": "BAAI/bge-small-en-v1.5",
+    "table_doc": {
+      "descriptions": true,
+      "samples": 3,
+      "fk_neighbors": true,
+      "max_neighbors": 8
+    },
+    "fusion": {
+      "beta": 0.25,
+      "gamma": 0.5
+    },
+    "structure": {
+      "fk_lambda": 0.0,
+      "join_path": false,
+      "max_path_hops": 3
+    },
+    "rerank": {
+      "enabled": false,
+      "model": "BAAI/bge-reranker-base",
+      "depth": 20
+    },
+    "k": 5,
+    "m": 20,
+    "agent": {
+      "max_calls": 3,
+      "mode": "re_retrieve"
+    },
+    "llm": {
+      "model": "qwen2.5-coder:3b",
+      "temperature": 0.0,
+      "timeout_s": 120,
+      "num_ctx": 8192,
+      "max_tokens": 512
+    },
+    "exec": {
+      "timeout_s": 10.0,
+      "max_rows": 1000
+    },
+    "rules": {
+      "k": 3
+    },
+    "paths": {
+      "bird_dir": "data/bird",
+      "erp_db": "data/erp/erp.sqlite",
+      "erp_dictionary": "data/erp/data_dictionary.json",
+      "rules_dir": "data/rules",
+      "erp_questions": "eval/erp_questions.jsonl",
+      "splits_dir": "eval/splits",
+      "samples_dir": "eval/samples",
+      "index_dir": "indexes",
+      "results_dir": "results",
+      "cache_dir": ".cache"
+    },
+    "eval": {
+      "ks": [
+        5,
+        10
+      ],
+      "tune_frac": 0.3,
+      "e2e_sample": 150,
+      "bootstrap": 1000
+    },
+    "seed": 42
+  },
+  "config_hash": "ec513f91a10b",
+  "git_commit": "81bdf7c",
+  "kind": "retrieval",
+  "method": "bm25",
+  "split": "all",
+  "n": 60,
+  "tuned_file": "/Users/admin/Documents/schemascout/configs/tuned.yaml",
+  "summary": {
+    "k=10": {
+      "recall": 0.5055555555555556,
+      "coverage": 0.31666666666666665,
+      "mrr": 0.3077979821570186,
+      "tables_sent": 10.0,
+      "n": 60
+    },
+    "k=10|bucket=1": {
+      "recall": 0.55,
+      "coverage": 0.55,
+      "mrr": 0.4077372575824588,
+      "tables_sent": 10.0,
+      "n": 20
+    },
+    "k=10|bucket=2": {
+      "recall": 0.46,
+      "coverage": 0.2,
+      "mrr": 0.24345617248248824,
+      "tables_sent": 10.0,
+      "n": 25
+    },
+    "k=10|bucket=3+": {
+      "recall": 0.5222222222222223,
+      "coverage": 0.2,
+      "mrr": 0.2817819643806486,
+      "tables_sent": 10.0,
+      "n": 15
+    },
+    "k=5": {
+      "recall": 0.3583333333333333,
+      "coverage": 0.2,
+      "mrr": 0.3077979821570186,
+      "tables_sent": 5.0,
+      "n": 60
+    },
+    "k=5|bucket=1": {
+      "recall": 0.4,
+      "coverage": 0.4,
+      "mrr": 0.4077372575824588,
+      "tables_sent": 5.0,
+      "n": 20
+    },
+    "k=5|bucket=2": {
+      "recall": 0.3,
+      "coverage": 0.08,
+      "mrr": 0.24345617248248824,
+      "tables_sent": 5.0,
+      "n": 25
+    },
+    "k=5|bucket=3+": {
+      "recall": 0.4,
+      "coverage": 0.13333333333333333,
+      "mrr": 0.2817819643806486,
+      "tables_sent": 5.0,
+      "n": 15
+    }
+  }
+}

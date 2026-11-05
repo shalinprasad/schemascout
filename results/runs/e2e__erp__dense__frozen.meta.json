@@ -1,0 +1,90 @@
+{
+  "config": {
+    "dataset": "erp",
+    "retriever": "dense",
+    "embed_model": "BAAI/bge-small-en-v1.5",
+    "table_doc": {
+      "descriptions": true,
+      "samples": 3,
+      "fk_neighbors": true,
+      "max_neighbors": 8
+    },
+    "fusion": {
+      "beta": 0.25,
+      "gamma": 0.5
+    },
+    "structure": {
+      "fk_lambda": 0.0,
+      "join_path": false,
+      "max_path_hops": 3
+    },
+    "rerank": {
+      "enabled": false,
+      "model": "BAAI/bge-reranker-base",
+      "depth": 20,
+      "device": "cpu"
+    },
+    "k": 5,
+    "m": 20,
+    "agent": {
+      "max_calls": 3,
+      "mode": "frozen"
+    },
+    "llm": {
+      "model": "qwen2.5-coder:3b",
+      "temperature": 0.0,
+      "timeout_s": 120,
+      "num_ctx": 8192,
+      "max_tokens": 512
+    },
+    "exec": {
+      "timeout_s": 10.0,
+      "max_rows": 1000
+    },
+    "rules": {
+      "k": 3
+    },
+    "paths": {
+      "bird_dir": "data/bird",
+      "erp_db": "data/erp/erp.sqlite",
+      "erp_dictionary": "data/erp/data_dictionary.json",
+      "rules_dir": "data/rules",
+      "erp_questions": "eval/erp_questions.jsonl",
+      "splits_dir": "eval/splits",
+      "samples_dir": "eval/samples",
+      "index_dir": "indexes",
+      "results_dir": "results",
+      "cache_dir": ".cache"
+    },
+    "eval": {
+      "ks": [
+        5,
+        10
+      ],
+      "tune_frac": 0.3,
+      "e2e_sample": 150,
+      "bootstrap": 1000
+    },
+    "seed": 42
+  },
+  "config_hash": "4c7b9efa8be0",
+  "git_commit": "e0f1839",
+  "kind": "e2e",
+  "method": "dense",
+  "mode": "frozen",
+  "split": "all",
+  "n": 60,
+  "limit": 0,
+  "tuned_file": "/content/schemascout/configs/tuned.yaml",
+  "summary": {
+    "ex": 0.36666666666666664,
+    "n": 60,
+    "recovery_rate": 0.0,
+    "recovered": 0,
+    "eligible_failed_attempts": 54,
+    "latency_p50_s": 0.8250398560001031,
+    "latency_p95_s": 4.198654818000023,
+    "avg_calls": 1.9833333333333334,
+    "first_attempt_ok": 0.48333333333333334
+  }
+}
