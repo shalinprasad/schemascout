@@ -18,7 +18,9 @@ from schemascout.models import Example, Trajectory
 from schemascout.utils.config import Config
 
 ROOT = Path(__file__).resolve().parents[3]
-PRESETS = ["erp-046", "erp-047", "erp-051", "erp-021", "erp-039"]
+# erp-034 shows error re-retrieval adding a missing table; erp-046 is a hard case
+# (both methods miss the customer tables). Chosen from the saved e2e traces.
+PRESETS = ["erp-034", "erp-037", "erp-040", "erp-028", "erp-046"]
 METHOD_LABELS = {"SchemaScout": "state_aware", "Dense": "dense", "BM25": "bm25"}
 REPLAY_RUNS = {"state_aware": "full__re_retrieve", "dense": "dense__frozen"}
 
@@ -85,7 +87,7 @@ def show_trajectory(t: Trajectory, evidence_ids: list[str], evidence: str, gold:
         for s in a.ranking[:10]:
             rows.append(
                 {
-                    "rank": s.rank,
+                    "rank": str(s.rank),
                     "table": s.table_id,
                     "sent": s.table_id in sent,
                     "gold": s.table_id in gold,
@@ -100,7 +102,7 @@ def show_trajectory(t: Trajectory, evidence_ids: list[str], evidence: str, gold:
             if tid not in {r["table"] for r in rows}:
                 rows.append({"rank": "join path", "table": tid, "sent": True, "gold": tid in gold})
         st.markdown("**Tables chosen**")
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         new = sent - prev if prev else set()
         if new:
             st.success("Newly added tables: " + ", ".join(sorted(new)))
@@ -138,7 +140,8 @@ def main() -> None:
             format_func=lambda q: q if q not in questions else questions[q].question,
         )
         default = questions[choice].question if choice in questions else ""
-        question = st.text_input("Question", value=default)
+        # One widget per preset, so choosing a preset fills the box with its question.
+        question = st.text_input("Question", value=default, key=f"question_{choice}")
         ex = questions.get(choice) if choice in questions else None
         db_id = (
             ex.db_id

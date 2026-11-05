@@ -204,7 +204,9 @@ def main(config: str = typer.Option("configs/default.yaml")) -> None:
             "## End-to-end (X4, X5)",
             "",
             "EX = result set equals gold. Recovery = failed attempts missing a gold table where "
-            "the next attempt added one. McNemar is against `dense__frozen` on the same questions.",
+            "the next attempt added one. McNemar is against `dense__frozen` on the same questions. "
+            "Latency is wall time per question on the machine that ran the agent, and runs share cached "
+            "LLM answers (identical prompts are answered once), so it is not a cold per-question latency.",
             "",
             "| Dataset | Run | EX [95% CI] | McNemar p vs dense | Recovery | First attempt ok | Avg calls | p50 s | p95 s |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",

@@ -62,6 +62,13 @@ These are choices the spec leaves open, made while building. Each is easy to cha
 10. **Ollama context**: `llm.num_ctx: 8192` (the default is too small for 5 tables of DDL
     plus evidence) and `llm.max_tokens: 512`.
 
+## Where the runs were done
+
+Retrieval runs and tuning ran on the laptop CPU. End-to-end agent runs (X4, X5) and the
+BIRD reranker run (X6) ran on a Google Colab T4 GPU (`notebooks/colab_e2e.ipynb`), with
+the same commit, data (ERP md5 checked), indexes and package versions; Ollama used the GPU,
+the bi-encoder stayed on CPU. The ERP reranker run ran on the laptop CPU.
+
 ## ERP database
 
 `ERPGenerator` (seeded) builds 307 tables: 50 core tables with coherent data

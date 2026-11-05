@@ -57,7 +57,7 @@ pandas==3.0.6
 pillow==13.0.0
 pluggy==1.7.0
 protobuf==7.36.2
-pyarrow==26.0.1
+pyarrow==20.0.0
 pydantic==2.14.2
 pydantic_core==2.50.2
 pydeck==0.9.3

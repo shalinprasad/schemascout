@@ -1,0 +1,213 @@
+{
+ "meta": {
+  "config": {
+   "dataset": "bird_dev_pooled",
+   "retriever": "state_aware",
+   "embed_model": "BAAI/bge-small-en-v1.5",
+   "table_doc": {
+    "descriptions": true,
+    "samples": 3,
+    "fk_neighbors": true,
+    "max_neighbors": 8
+   },
+   "fusion": {
+    "beta": 0.5,
+    "gamma": 0.5
+   },
+   "structure": {
+    "fk_lambda": 0.2,
+    "join_path": true,
+    "max_path_hops": 3
+   },
+   "rerank": {
+    "enabled": false,
+    "model": "BAAI/bge-reranker-base",
+    "depth": 20
+   },
+   "k": 5,
+   "m": 20,
+   "agent": {
+    "max_calls": 3,
+    "mode": "re_retrieve"
+   },
+   "llm": {
+    "model": "qwen2.5-coder:3b",
+    "temperature": 0.0,
+    "timeout_s": 120,
+    "num_ctx": 8192,
+    "max_tokens": 512
+   },
+   "exec": {
+    "timeout_s": 10.0,
+    "max_rows": 1000
+   },
+   "rules": {
+    "k": 3
+   },
+   "paths": {
+    "bird_dir": "data/bird",
+    "erp_db": "data/erp/erp.sqlite",
+    "erp_dictionary": "data/erp/data_dictionary.json",
+    "rules_dir": "data/rules",
+    "erp_questions": "eval/erp_questions.jsonl",
+    "splits_dir": "eval/splits",
+    "samples_dir": "eval/samples",
+    "index_dir": "indexes",
+    "results_dir": "results",
+    "cache_dir": ".cache"
+   },
+   "eval": {
+    "ks": [
+     5,
+     10
+    ],
+    "tune_frac": 0.3,
+    "e2e_sample": 150,
+    "bootstrap": 1000
+   },
+   "seed": 42
+  },
+  "config_hash": "9d534117a451",
+  "git_commit": "a9ffe0f",
+  "split": "tune",
+  "n": 415,
+  "metric": "coverage@5",
+  "grid": {
+   "beta": [
+    0.0,
+    0.25,
+    0.5,
+    0.75,
+    1.0
+   ],
+   "fk_lambda": [
+    0.0,
+    0.1,
+    0.2,
+    0.3
+   ]
+  }
+ },
+ "beta_search": {
+  "best": {
+   "params": {
+    "fusion.beta": 0.25
+   },
+   "recall": 0.9377510040160643,
+   "coverage": 0.8602409638554217,
+   "mrr": 0.6995159344196272,
+   "tables_sent": 5.0,
+   "n": 415
+  },
+  "trials": [
+   {
+    "params": {
+     "fusion.beta": 0.0
+    },
+    "recall": 0.9208835341365462,
+    "coverage": 0.8313253012048193,
+    "mrr": 0.6872712268245474,
+    "tables_sent": 5.0,
+    "n": 415
+   },
+   {
+    "params": {
+     "fusion.beta": 0.25
+    },
+    "recall": 0.9377510040160643,
+    "coverage": 0.8602409638554217,
+    "mrr": 0.6995159344196272,
+    "tables_sent": 5.0,
+    "n": 415
+   },
+   {
+    "params": {
+     "fusion.beta": 0.5
+    },
+    "recall": 0.9363453815261044,
+    "coverage": 0.8578313253012049,
+    "mrr": 0.6983561206753972,
+    "tables_sent": 5.0,
+    "n": 415
+   },
+   {
+    "params": {
+     "fusion.beta": 0.75
+    },
+    "recall": 0.9347389558232929,
+    "coverage": 0.8554216867469879,
+    "mrr": 0.6925215033542454,
+    "tables_sent": 5.0,
+    "n": 415
+   },
+   {
+    "params": {
+     "fusion.beta": 1.0
+    },
+    "recall": 0.9259036144578311,
+    "coverage": 0.8409638554216867,
+    "mrr": 0.6905548174663017,
+    "tables_sent": 5.0,
+    "n": 415
+   }
+  ]
+ },
+ "lambda_search": {
+  "best": {
+   "params": {
+    "structure.fk_lambda": 0.0
+   },
+   "recall": 0.9451807228915663,
+   "coverage": 0.8771084337349397,
+   "mrr": 0.6995159344196272,
+   "tables_sent": 5.192771084337349,
+   "n": 415
+  },
+  "trials": [
+   {
+    "params": {
+     "structure.fk_lambda": 0.0
+    },
+    "recall": 0.9451807228915663,
+    "coverage": 0.8771084337349397,
+    "mrr": 0.6995159344196272,
+    "tables_sent": 5.192771084337349,
+    "n": 415
+   },
+   {
+    "params": {
+     "structure.fk_lambda": 0.1
+    },
+    "recall": 0.939156626506024,
+    "coverage": 0.8722891566265061,
+    "mrr": 0.6929129487729676,
+    "tables_sent": 5.166265060240963,
+    "n": 415
+   },
+   {
+    "params": {
+     "structure.fk_lambda": 0.2
+    },
+    "recall": 0.9323293172690761,
+    "coverage": 0.8722891566265061,
+    "mrr": 0.6884916845173658,
+    "tables_sent": 5.130120481927711,
+    "n": 415
+   },
+   {
+    "params": {
+     "structure.fk_lambda": 0.3
+    },
+    "recall": 0.9311244979919676,
+    "coverage": 0.8771084337349397,
+    "mrr": 0.6903196904878243,
+    "tables_sent": 5.098795180722892,
+    "n": 415
+   }
+  ]
+ },
+ "chosen": {
+  "beta": 0.25,
+  "fk_lambda": 0.0
+ }
+}
