@@ -1,30 +1,42 @@
-"""Load BIRD and ERP questions as `Example` objects."""
+"""Load BIRD, Spider and ERP questions as `Example` objects."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
+import sqlglot
+
 from schemascout.catalog.gold import GoldTableExtractor
 from schemascout.models import Example
 
 
 class BirdLoader:
-    """Load BIRD dev questions, gold SQL, evidence and DB paths."""
+    """Load BIRD questions, gold SQL and evidence.
+
+    `split="dev"` reads `<bird_dir>/dev.json`; `split="train"` reads
+    `<bird_dir>/train.json` (pass the BIRD train folder as `bird_dir`). Train rows have
+    no question_id, so their qid is `bird-train-<row index>`.
+    """
 
     def __init__(self, bird_dir: str | Path) -> None:
         self.bird_dir = Path(bird_dir)
         self.extractor = GoldTableExtractor()
+        self.skipped: list[str] = []  # qids whose gold SQL does not parse
 
     def load(self, split: str = "dev") -> list[Example]:
-        """Load all questions of `split` (only "dev" is downloaded)."""
         rows = json.loads((self.bird_dir / f"{split}.json").read_text())
         out = []
-        for r in rows:
-            gold = sorted(self.extractor.extract(r["SQL"], r["db_id"]))
+        for i, r in enumerate(rows):
+            qid = f"bird-{r['question_id']}" if "question_id" in r else f"bird-{split}-{i}"
+            try:
+                gold = sorted(self.extractor.extract(r["SQL"], r["db_id"]))
+            except sqlglot.errors.ParseError:
+                self.skipped.append(qid)  # a few train queries are not valid SQLite
+                continue
             out.append(
                 Example(
-                    qid=f"bird-{r['question_id']}",
+                    qid=qid,
                     source="bird",
                     db_id=r["db_id"].lower(),
                     question=r["question"],
@@ -37,8 +49,44 @@ class BirdLoader:
             )
         return out
 
-    def db_path(self, db_id: str) -> Path:
-        return self.bird_dir / "dev_databases" / db_id / f"{db_id}.sqlite"
+    def db_path(self, db_id: str, split: str = "dev") -> Path:
+        return self.bird_dir / f"{split}_databases" / db_id / f"{db_id}.sqlite"
+
+
+class SpiderLoader:
+    """Load Spider questions (no evidence; Spider has none).
+
+    `split="dev"` reads `dev.json` (the questions used for SpiderUnion, as in
+    CRUSH4SQL). qid is `spider-<split>-<row index>`.
+    """
+
+    def __init__(self, spider_dir: str | Path) -> None:
+        self.spider_dir = Path(spider_dir)
+        self.extractor = GoldTableExtractor()
+        self.skipped: list[str] = []
+
+    def load(self, split: str = "dev") -> list[Example]:
+        rows = json.loads((self.spider_dir / f"{split}.json").read_text())
+        out = []
+        for i, r in enumerate(rows):
+            qid = f"spider-{split}-{i}"
+            try:
+                gold = sorted(self.extractor.extract(r["query"], r["db_id"]))
+            except sqlglot.errors.ParseError:
+                self.skipped.append(qid)
+                continue
+            out.append(
+                Example(
+                    qid=qid,
+                    source="spider",
+                    db_id=r["db_id"].lower(),
+                    question=r["question"],
+                    gold_sql=r["query"],
+                    gold_tables=gold,
+                    n_gold=len(gold),
+                )
+            )
+        return out
 
 
 class ErpLoader:

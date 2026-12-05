@@ -1,0 +1,3 @@
+# B5 (proposal): CRUSH4SQL, core reimplemented (published code needs the paid OpenAI API).
+retriever: crush
+structure: {fk_lambda: 0.0, join_path: false}

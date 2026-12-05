@@ -1,4 +1,9 @@
-"""Seeded, stratified BIRD splits: e2e sample (150), then tune (30%) / test (70%)."""
+"""Seeded samples stratified by number of gold tables (1 / 2 / 3+).
+
+Current protocol (course proposal): tune on a held-out sample of BIRD train, report on
+all of BIRD dev, and run the agent on a fixed e2e sample of dev. `make_splits` is the
+older dev-only protocol (e2e sample, then tune / test), kept for the ERP-era runs.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +36,14 @@ def _stratified_take(examples: list[Example], n: int, rng: random.Random) -> lis
         rng.shuffle(pool)
         out.extend(pool[: counts[s]])
     return out
+
+
+def stratified_sample(examples: list[Example], n: int, seed: int) -> list[str]:
+    """Seeded sample of n qids keeping the 1/2/3+ gold-table proportions (sorted)."""
+    if n >= len(examples):
+        return sorted((e.qid for e in examples), key=_qid_key)
+    picked = _stratified_take(examples, n, random.Random(seed))
+    return sorted((e.qid for e in picked), key=_qid_key)
 
 
 def make_splits(

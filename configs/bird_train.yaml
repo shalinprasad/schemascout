@@ -1,0 +1,2 @@
+# Pooled BIRD train schemas: used only for tuning (never for reported results).
+dataset: bird_train_pooled

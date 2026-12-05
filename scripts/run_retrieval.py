@@ -1,9 +1,10 @@
-"""Retrieval evaluation (experiments X1-X3, X6) for one dataset config.
+"""Retrieval experiments E1, E2, E4 (course proposal) for one dataset config.
 
 For each method in configs/ablations/, merges: dataset config -> tuned.yaml (if
 present) -> ablation config, then writes per-question rows to
-results/runs/retrieval__<dataset>__<method>.jsonl with a .meta.json next to it.
-BIRD is evaluated on the test split (never the tune split); ERP on all 60 questions.
+results/runs/retrieval__<dataset>[__per_db][__<tag>]__<method>.jsonl with a .meta.json.
+BIRD dev and SpiderUnion are evaluated on all their questions; BIRD train is only for
+tuning (scripts/tune.py) and is refused here.
 """
 
 from pathlib import Path
@@ -11,13 +12,22 @@ from pathlib import Path
 import typer
 
 from schemascout.eval.runner import evaluate_retrieval, summarize
-from schemascout.retrieval import Encoder, RetrievalPipeline
 from schemascout.utils.config import Config
 from schemascout.utils.tracer import Tracer, run_metadata
-from schemascout.workspace import load_catalog, load_examples, make_evidence
+from schemascout.workspace import (
+    load_catalog,
+    load_examples,
+    make_encoder,
+    make_evidence,
+    make_llm,
+    make_pipeline,
+)
 
+# B1 bm25, B2 dense, B3 dense+rerank, E2 controls and ours, E4 structure ablations.
+# B5/B6 are run separately (b5_crush needs the LLM on a GPU; b6_jar is slow).
 DEFAULT_METHODS = (
-    "bm25,bm25_nodesc,dense,dense_nodesc,concat_evidence,state_aware,state_aware_fk,full"
+    "bm25,dense,b3,concat_evidence,b3_evidence,b4,state_aware,"
+    "state_aware_fk,state_aware_join,full,full_rerank"
 )
 
 
@@ -25,36 +35,48 @@ def main(
     config: str = typer.Option("configs/bird.yaml"),
     tuned: str = typer.Option("configs/tuned.yaml", help="Merged if the file exists"),
     methods: str = typer.Option(DEFAULT_METHODS, help="Comma list of configs/ablations names"),
-    split: str = typer.Option("", help="Default: test for BIRD, all for ERP"),
-    rerank_device: str = typer.Option("", help="cuda to run the cross-encoder on a GPU"),
+    scope: str = typer.Option("pooled", help="pooled, or per_db (harness check)"),
+    evidence: str = typer.Option("gold", help="gold, or retrieved (BIRD train top-1)"),
+    tag: str = typer.Option("", help="Suffix for output names"),
 ) -> None:
-    base = Config.load(config)
-    split = split or ("all" if base.dataset == "erp" else "test")
-    if split == "tune":
-        raise typer.BadParameter("report results on test, not on the tune split")
+    base = Config.load(config, **{"scope": scope, "evidence.source": evidence})
+    if base.dataset == "bird_train_pooled":
+        raise typer.BadParameter("BIRD train is for tuning only; report on dev")
     tuned_path = base.resolve(tuned) if Path(base.resolve(tuned)).exists() else None
-    encoder = Encoder(base.embed_model)
-    evidence = make_evidence(base, encoder)
-    examples = load_examples(base, split)
-    ev_cache = {e.qid: evidence.get(e) for e in examples}  # same P for every method
+    encoder = make_encoder(base)
+    examples = load_examples(base, "all")
+    ev = make_evidence(base, encoder)
+    ev_cache = {e.qid: ev.get(e) for e in examples}  # same P for every method
+    llm = None
+    suffix = (
+        ("__per_db" if scope == "per_db" else "")
+        + ("__retrieved_evidence" if evidence == "retrieved" else "")
+        + (f"__{tag}" if tag else "")
+    )
 
     for method in methods.split(","):
-        extra = {"rerank.device": rerank_device} if rerank_device else {}
-        cfg = Config.load(config, tuned_path, f"configs/ablations/{method}.yaml", **extra)
+        cfg = Config.load(
+            config,
+            tuned_path,
+            f"configs/ablations/{method}.yaml",
+            **{"scope": scope, "evidence.source": evidence},
+        )
+        if cfg.retriever == "crush" and llm is None:
+            llm = make_llm(cfg)
         catalog = load_catalog(cfg)
-        pipe = RetrievalPipeline(cfg, catalog, encoder)
+        pipe = make_pipeline(cfg, catalog, encoder, llm)
         rows = evaluate_retrieval(pipe, examples, lambda e: ev_cache[e.qid], cfg.eval.ks)
         summary = summarize(rows)
         out = (
             cfg.resolve(cfg.paths.results_dir)
             / "runs"
-            / f"retrieval__{cfg.dataset}__{method}.jsonl"
+            / f"retrieval__{cfg.dataset}{suffix}__{method}.jsonl"
         )
         meta = run_metadata(
             cfg,
             kind="retrieval",
             method=method,
-            split=split,
+            split="all",
             n=len(examples),
             tuned_file=str(tuned_path) if tuned_path else None,
             summary=summary,
@@ -63,7 +85,7 @@ def main(
             for r in rows:
                 tr.write(r)
         line = " ".join(f"C@{k}={summary[f'k={k}']['coverage']:.3f}" for k in cfg.eval.ks)
-        typer.echo(f"{cfg.dataset} {method:16s} {line}  -> {out.name}")
+        typer.echo(f"{cfg.dataset}{suffix} {method:16s} {line}  -> {out.name}")
 
 
 if __name__ == "__main__":

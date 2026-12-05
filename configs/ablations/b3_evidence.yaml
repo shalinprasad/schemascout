@@ -1,0 +1,4 @@
+# E2 control (proposal): B3 queried with q + evidence (one concatenated string).
+retriever: concat_evidence
+structure: {fk_lambda: 0.0, join_path: false}
+rerank: {enabled: true, query: state}

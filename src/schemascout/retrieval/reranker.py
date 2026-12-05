@@ -10,12 +10,19 @@ class CrossEncoderReranker:
     """Replace the scores of the top `depth` tables with cross-encoder scores."""
 
     def __init__(
-        self, model_name: str, docs: dict[str, str], depth: int = 20, device: str = "cpu"
+        self,
+        model_name: str,
+        docs: dict[str, str],
+        depth: int = 20,
+        device: str = "cpu",
+        query: str = "state",
     ) -> None:
         self.model_name = model_name
         self.docs = docs
         self.depth = depth
         self.device = device
+        # "question": read q only (B3). "state": read q + P + ê joined.
+        self.query_mode = query
         self._model = None
 
     @property
@@ -27,7 +34,10 @@ class CrossEncoderReranker:
         return self._model
 
     def rerank(self, state: State, ranking: list[ScoredTable]) -> list[ScoredTable]:
-        query = " ".join(p for p in (state.question, state.evidence, state.error_query) if p)
+        if self.query_mode == "question":
+            query = state.question
+        else:
+            query = " ".join(p for p in (state.question, state.evidence, state.error_query) if p)
         head, tail = ranking[: self.depth], ranking[self.depth :]
         if not head:
             return ranking

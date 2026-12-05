@@ -119,19 +119,50 @@ class SchemaCatalog:
             conn.close()
 
     @classmethod
-    def from_bird(cls, bird_dir: str | Path, n_samples: int = 3) -> SchemaCatalog:
-        """Pooled catalog over all BIRD dev databases (75 tables)."""
+    def from_bird(
+        cls, bird_dir: str | Path, n_samples: int = 3, split: str = "dev"
+    ) -> SchemaCatalog:
+        """Pooled catalog over all BIRD databases of a split (dev: 75 tables).
+
+        For `split="train"`, `bird_dir` is the BIRD train folder
+        (`train_tables.json`, `train_databases/`).
+        """
         bird_dir = Path(bird_dir)
         cat = cls()
-        tables_json = json.loads((bird_dir / "dev_tables.json").read_text())
+        tables_json = json.loads((bird_dir / f"{split}_tables.json").read_text())
         for db in tables_json:
             db_id = db["db_id"]
-            db_dir = bird_dir / "dev_databases" / db_id
+            db_dir = bird_dir / f"{split}_databases" / db_id
             cat.add_sqlite(
                 db_id,
                 db_dir / f"{db_id}.sqlite",
                 descriptions=load_bird_descriptions(db_dir / "database_description"),
                 extra_fks=_bird_fks(db),
+                n_samples=n_samples,
+            )
+        return cat
+
+    @classmethod
+    def from_spider_union(
+        cls, spider_dir: str | Path, union_list: str | Path, n_samples: int = 3
+    ) -> SchemaCatalog:
+        """SpiderUnion (CRUSH4SQL): every Spider database named in `union_list` pooled.
+
+        `union_list` has one `db.table.column` per line (CRUSH4SQL's spider_UNION.txt:
+        166 databases, 876 tables, 4,502 columns). FKs come from the SQLite files plus
+        Spider's `tables.json`.
+        """
+        spider_dir = Path(spider_dir)
+        dbs = sorted(
+            {line.split(".", 1)[0] for line in Path(union_list).read_text().split() if line}
+        )
+        meta = {d["db_id"]: d for d in json.loads((spider_dir / "tables.json").read_text())}
+        cat = cls()
+        for db_id in dbs:
+            cat.add_sqlite(
+                db_id,
+                spider_dir / "database" / db_id / f"{db_id}.sqlite",
+                extra_fks=_bird_fks(meta[db_id]) if db_id in meta else (),
                 n_samples=n_samples,
             )
         return cat
@@ -272,7 +303,7 @@ def _read_csv(path: Path) -> list[dict]:
 
 
 def _bird_fks(db: dict) -> list[tuple[str, str, str, str]]:
-    """FKs listed in dev_tables.json (column indexes) as name tuples."""
+    """FKs listed in a BIRD/Spider tables.json entry (column indexes) as name tuples."""
     tables = db["table_names_original"]
     cols = db["column_names_original"]
     out = []

@@ -1,0 +1,4 @@
+# B3 (proposal): dense bi-encoder + BGE cross-encoder rerank of the top 20, question only.
+retriever: dense
+structure: {fk_lambda: 0.0, join_path: false}
+rerank: {enabled: true, query: question}

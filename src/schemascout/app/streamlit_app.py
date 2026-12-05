@@ -38,7 +38,10 @@ def eval_questions(db: str) -> dict[str, Example]:
 
     cfg = method_config(db, "dense")
     split = None if db == "erp" else "e2e_sample"
-    return {e.qid: e for e in load_examples(cfg, split)}
+    try:
+        return {e.qid: e for e in load_examples(cfg, split)}
+    except (FileNotFoundError, ValueError):  # dev e2e sample not drawn yet
+        return {e.qid: e for e in load_examples(cfg, None)}
 
 
 @st.cache_data

@@ -1,0 +1,3 @@
+# E4: state-aware fusion + join-path expansion only (no FK score).
+retriever: state_aware
+structure: {fk_lambda: 0.0, join_path: true}

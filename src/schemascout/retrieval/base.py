@@ -24,7 +24,8 @@ class BaseTableRetriever(ABC):
 
         Ties break on table id so runs are deterministic.
         """
-        scored = sorted(self.score(state), key=lambda s: (-s.score, s.table_id))[:k]
+        scored = scope_filter(self.score(state), state)
+        scored = sorted(scored, key=lambda s: (-s.score, s.table_id))[:k]
         for i, s in enumerate(scored, start=1):
             s.rank = i
         return scored
@@ -36,3 +37,11 @@ def rerank_in_place(tables: list[ScoredTable]) -> list[ScoredTable]:
     for i, s in enumerate(tables, start=1):
         s.rank = i
     return tables
+
+
+def scope_filter(tables: list[ScoredTable], state: State) -> list[ScoredTable]:
+    """Per-database setting: keep only tables of `state.db_scope` (no-op when pooled)."""
+    if not state.db_scope:
+        return tables
+    prefix = state.db_scope.lower() + "."
+    return [t for t in tables if t.table_id.startswith(prefix)]

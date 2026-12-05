@@ -1,0 +1,3 @@
+# B6 (proposal): JAR join-aware MIP over the dense top-20 (REaR has no public code).
+retriever: jar
+structure: {fk_lambda: 0.0, join_path: false}

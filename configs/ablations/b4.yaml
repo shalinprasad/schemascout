@@ -1,0 +1,5 @@
+# B4 (proposal): B3 + appending the top-3 retrieved tables to the query (MURRE-style).
+retriever: append_tables
+structure: {fk_lambda: 0.0, join_path: false}
+rerank: {enabled: true, query: question}
+append: {n: 3}

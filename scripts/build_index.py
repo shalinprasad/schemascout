@@ -5,9 +5,9 @@ import time
 import typer
 
 from schemascout.catalog import TableDocBuilder
-from schemascout.retrieval import DenseTableRetriever, Encoder
+from schemascout.retrieval import DenseTableRetriever
 from schemascout.utils.config import Config
-from schemascout.workspace import build_catalog, index_dir
+from schemascout.workspace import build_catalog, index_dir, make_encoder
 
 
 def main(config: str = typer.Option("configs/default.yaml", help="YAML config")) -> None:
@@ -17,7 +17,7 @@ def main(config: str = typer.Option("configs/default.yaml", help="YAML config"))
     catalog = build_catalog(cfg)
     catalog.save(out / "catalog.json")
     docs = TableDocBuilder(catalog).build_all(cfg.table_doc)
-    DenseTableRetriever(docs, Encoder(cfg.embed_model), out).build()
+    DenseTableRetriever(docs, make_encoder(cfg), out).build()
     typer.echo(
         f"{cfg.dataset}: {len(catalog)} tables, {len(catalog.fk_edges())} FK edges "
         f"-> {out} ({time.time() - t0:.0f}s)"

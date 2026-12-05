@@ -1,2 +1,8 @@
-# Synthetic ERP showcase (merged over default.yaml).
+# Synthetic ERP: the proposal's qualitative case study (merged over default.yaml).
+# Pinned to the settings its saved results were produced with (2026-11), so the case
+# study stays reproducible after the course defaults moved to bge-base / Qwen 7B.
 dataset: erp
+embed_model: BAAI/bge-small-en-v1.5
+embed_query_prefix: ""
+llm: {model: "qwen2.5-coder:3b"}
+eval: {ks: [5, 10], e2e_sample: 150}

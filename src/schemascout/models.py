@@ -15,7 +15,7 @@ class Example(BaseModel):
     """One evaluation question with its gold SQL and gold tables."""
 
     qid: str
-    source: Literal["bird", "erp"]
+    source: Literal["bird", "spider", "erp"]
     db_id: str
     question: str
     evidence: str = ""
@@ -74,6 +74,8 @@ class State(BaseModel):
     evidence: str = ""
     error_query: str = ""
     step: int = 0
+    # Per-database setting only: restrict retrieval to this database ("" = pooled).
+    db_scope: str = ""
 
 
 class ScoreParts(BaseModel):

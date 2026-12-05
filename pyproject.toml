@@ -17,6 +17,8 @@ dependencies = [
     # SQL + graph
     "sqlglot",
     "networkx",
+    # B6 (JAR): mixed-integer program, free CBC solver (as in the published code)
+    "mip",
     # Agent
     "langgraph",
     "langchain-ollama",

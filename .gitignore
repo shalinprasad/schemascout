@@ -23,6 +23,10 @@ data/*
 # Built indexes
 indexes/
 
+# Tuned values: written by scripts/tune.py and scripts/tune_e2e.py on BIRD train
+# (trials and choices are kept in results/tuning/).
+configs/tuned.yaml
+
 # Run outputs (summary.csv and figures are kept)
 results/runs/
 

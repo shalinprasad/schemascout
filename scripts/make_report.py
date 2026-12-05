@@ -1,9 +1,17 @@
 """Build results/summary.csv, figures and docs/results.md from saved run files only.
 
+Sections follow the course proposal: tuning (BIRD train), E1 (B1-B3 on BirdUnion and
+SpiderUnion), pooled vs per-database, E2 (RQ1), E4 (RQ3, with B5/B6), breakdowns,
+retrieved-evidence check, E3/E5 (end to end), error analysis, missing FKs, and the
+ERP qualitative case study. Every comparison is against the reference method (B3).
+
+Runs made under the earlier protocol (another encoder or generator than the current
+config) are listed under Provenance but kept out of the course tables.
 Never edit numbers in docs/results.md by hand: rerun this script.
 """
 
 import json
+import statistics
 from pathlib import Path
 
 import typer
@@ -12,32 +20,58 @@ from schemascout.eval import Reporter, Stats
 from schemascout.utils.config import Config
 from schemascout.utils.tracer import read_jsonl
 
-ROWS = [  # spec 9.3 rows -> (retrieval method, e2e run)
-    ("BM25", "bm25", None),
-    ("Dense", "dense", "dense__frozen"),
-    ("Dense + concat evidence", "concat_evidence", None),
-    ("State-aware fusion", "state_aware", None),
-    ("+ FK score + join path", "full", "full__frozen"),
-    ("+ error re-retrieval (full)", None, "full__re_retrieve"),
+DATASETS = {"bird_dev_pooled": "BirdUnion (BIRD dev)", "spider_union": "SpiderUnion"}
+LABELS = {
+    "bm25": "B1 BM25",
+    "dense": "B2 Dense",
+    "b3": "B3 Dense + rerank",
+    "concat_evidence": "B2 + evidence (concat)",
+    "b3_evidence": "B3 + evidence (concat)",
+    "b4": "B4 B3 + appended tables",
+    "b5_crush": "B5 CRUSH4SQL (reimpl.)",
+    "b6_jar": "B6 JAR",
+    "state_aware": "Ours: state-aware fusion",
+    "state_aware_fk": "Ours + FK score",
+    "state_aware_join": "Ours + join path",
+    "full": "Ours + FK score + join path",
+    "full_rerank": "Ours + FK + join path + rerank",
+}
+E1 = ["bm25", "dense", "b3"]
+E2 = ["dense", "b3", "concat_evidence", "b3_evidence", "b4", "state_aware"]
+E4 = [
+    "b3",
+    "state_aware",
+    "state_aware_fk",
+    "state_aware_join",
+    "full",
+    "full_rerank",
+    "b5_crush",
+    "b6_jar",
 ]
-DATASETS = {"bird_dev_pooled": "BIRD", "erp": "ERP"}
 BUCKETS = ["1", "2", "3+"]
 
 
-def _load_runs(runs_dir: Path, kind: str) -> dict[tuple[str, str], dict]:
-    """{(dataset, name): {"meta": ..., "rows": [...]}} for final (non-pilot) runs."""
+def _parse(stem: str) -> tuple[str, str, str]:
+    """`retrieval__<ds>[__variant...]__<method>` -> (dataset, variant, method)."""
+    parts = stem.split("__")
+    return parts[1], "__".join(parts[2:-1]), parts[-1]
+
+
+def _current(meta: dict, cfg: Config) -> bool:
+    """Run made under the current protocol (same encoder; same LLM for e2e)?"""
+    c = meta.get("config", {})
+    if c.get("embed_model") != cfg.embed_model:
+        return False
+    return meta.get("kind") != "e2e" or c.get("llm", {}).get("model") == cfg.llm.model
+
+
+def _load(runs_dir: Path, kind: str) -> dict[str, dict]:
     out = {}
     for meta_path in sorted(runs_dir.glob(f"{kind}__*.meta.json")):
         stem = meta_path.name[: -len(".meta.json")]
-        parts = stem.split("__")
-        if kind == "e2e" and len(parts) != 4:
-            continue  # tagged pilot runs are not reported
         meta = json.loads(meta_path.read_text())
-        if not meta:
-            continue  # run still in progress
-        dataset = parts[1]
-        name = "__".join(parts[2:])
-        out[(dataset, name)] = {"meta": meta, "rows": read_jsonl(runs_dir / f"{stem}.jsonl")}
+        if meta and (runs_dir / f"{stem}.jsonl").exists():
+            out[stem] = {"meta": meta, "rows": read_jsonl(runs_dir / f"{stem}.jsonl")}
     return out
 
 
@@ -49,224 +83,404 @@ def _ci(c: dict) -> str:
     return f"{100 * c['mean']:.1f} [{100 * c['lo']:.1f}, {100 * c['hi']:.1f}]"
 
 
-def _cov(run: dict, k: int, bucket: str | None = None) -> list[float]:
-    return [
-        r["coverage"]
+def _vals(run: dict, k: int, key: str = "coverage", **match: object) -> dict[str, float]:
+    """qid -> metric at k, for rows matching e.g. bucket="3+"."""
+    return {
+        r["qid"]: r[key]
         for r in run["rows"]
-        if r["k"] == k and (bucket is None or r["bucket"] == bucket)
-    ]
+        if r["k"] == k and all(r.get(f) == v for f, v in match.items())
+    }
 
 
-def main(config: str = typer.Option("configs/default.yaml")) -> None:
+def _mean(xs: list[float]) -> float | None:
+    return sum(xs) / len(xs) if xs else None
+
+
+def main(
+    config: str = typer.Option("configs/default.yaml"),
+    results_dir: str = typer.Option("", help="Read runs from here (default: config)"),
+    out: str = typer.Option("docs/results.md"),
+) -> None:
     cfg = Config.load(config)
-    results = cfg.resolve(cfg.paths.results_dir)
+    results = Path(results_dir) if results_dir else cfg.resolve(cfg.paths.results_dir)
     runs_dir = results / "runs"
     rep = Reporter(results)
-    ret = _load_runs(runs_dir, "retrieval")
-    e2e = _load_runs(runs_dir, "e2e")
-    nboot, seed = cfg.eval.bootstrap, cfg.seed
-    md: list[str] = [
+    nboot, seed, ks, ref = cfg.eval.bootstrap, cfg.seed, cfg.eval.ks, cfg.eval.reference
+    ret_all, e2e_all = _load(runs_dir, "retrieval"), _load(runs_dir, "e2e")
+    md = [
         "# Results",
         "",
         "_Generated by `scripts/make_report.py` from `results/runs/`. "
         "Do not edit numbers by hand._",
         "",
+        f"All numbers are our own runs. Reference method for every comparison: "
+        f"**{LABELS.get(ref, ref)}**. Δ = paired difference with a 95% bootstrap interval "
+        f"({nboot} resamples); EX uses McNemar's exact test.",
+        "",
     ]
     csv_rows: list[dict] = []
 
-    # ---- provenance
+    # ---- provenance --------------------------------------------------------------------
     md += [
         "## Provenance",
         "",
-        "| Run | Split | n | Config hash | Git commit |",
-        "| --- | --- | --- | --- | --- |",
+        "| Run | Protocol | Split | n | Config hash | Git commit |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
-    for (ds, name), run in sorted(
-        {**ret, **{(d, "e2e:" + n): r for (d, n), r in e2e.items()}}.items()
-    ):
+    for stem, run in sorted({**ret_all, **e2e_all}.items()):
         m = run["meta"]
+        proto = "current" if _current(m, cfg) else "earlier (not in course tables)"
         md.append(
-            f"| {DATASETS.get(ds, ds)} {name} | {m['split']} | {m['n']} | `{m['config_hash']}` | `{m['git_commit']}` |"
+            f"| {stem} | {proto} | {m.get('split', '')} | {m.get('n', '')} | "
+            f"`{m.get('config_hash', '')}` | `{m.get('git_commit', '')}` |"
         )
-    tuning = results / "tuning" / "bird_tune.json"
-    if tuning.exists():
-        t = json.loads(tuning.read_text())
+    ret = {s: r for s, r in ret_all.items() if _current(r["meta"], cfg)}
+    e2e = {s: r for s, r in e2e_all.items() if _current(r["meta"], cfg)}
+
+    def run_of(ds: str, method: str, variant: str = "") -> dict | None:
+        for stem, r in ret.items():
+            if _parse(stem) == (ds, variant, method):
+                return r
+        return None
+
+    # ---- tuning -----------------------------------------------------------------------
+    t1 = results / "tuning" / "bird_train_tune.json"
+    if t1.exists():
+        t = json.loads(t1.read_text())
+        c = t["chosen"]
         md += [
             "",
-            f"Tuned on the BIRD tune split (n={t['meta']['n']}, {t['meta']['metric']}): "
-            f"β = {t['chosen']['beta']}, λ = {t['chosen']['fk_lambda']}; γ = "
-            f"{t['meta']['config']['fusion']['gamma']} (not tuned: retrieval-only runs have no SQL errors).",
+            "## Tuning (BIRD train, held-out sample; never dev)",
+            "",
+            f"n = {t['meta']['n']}, metric {t['meta']['metric']}. Chosen: β = {c['beta']}, "
+            f"λ = {c['fk_lambda']}, join-path depth = {c['max_path_hops']}, full SchemaScout = "
+            f"`{c['full_method']}` (reranker kept only if it raised coverage).",
+            "",
+            "| β | C (tune) |",
+            "| --- | --- |",
         ]
-        md += ["", "| β | C@5 (tune) |", "| --- | --- |"]
         md += [
             f"| {x['params']['fusion.beta']} | {_pct(x['coverage'])} |"
             for x in t["beta_search"]["trials"]
         ]
-        md += ["", "| λ (with join path) | C@5 (tune) |", "| --- | --- |"]
+        md += ["", "| λ | depth | C (tune) |", "| --- | --- | --- |"]
         md += [
-            f"| {x['params']['structure.fk_lambda']} | {_pct(x['coverage'])} |"
-            for x in t["lambda_search"]["trials"]
+            f"| {x['params']['structure.fk_lambda']} | {x['params']['structure.max_path_hops']} "
+            f"| {_pct(x['coverage'])} |"
+            for x in t["structure_search"]["trials"]
         ]
-
-    # ---- main table (spec 9.3)
-    md += [
-        "",
-        "## Main results (spec 9.3)",
-        "",
-        "Coverage@k = share of questions with **all** gold tables among the tables sent. "
-        "BIRD retrieval: test split; BIRD EX: 150-question e2e sample; ERP: all 60 questions.",
-        "",
-        "| Method | BIRD C@5 | BIRD C@10 | ERP C@5 | ERP C@10 | BIRD EX | ERP EX |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for label, rmethod, erun in ROWS:
-        cells = []
-        for ds in DATASETS:
-            for k in (5, 10):
-                run = ret.get((ds, rmethod)) if rmethod else None
-                cells.append(_pct(run["meta"]["summary"][f"k={k}"]["coverage"]) if run else "")
-        for ds in DATASETS:
-            run = e2e.get((ds, erun)) if erun else None
-            cells.append(_pct(run["meta"]["summary"]["ex"]) if run else "")
-        md.append(f"| {label} | " + " | ".join(cells) + " |")
-
-    # ---- per dataset retrieval details
-    for ds, dname in DATASETS.items():
-        methods = [n for (d, n) in ret if d == ds]
-        if not methods:
-            continue
         md += [
             "",
-            f"## Retrieval details: {dname}",
-            "",
-            "| Method | C@5 [95% CI] | C@10 | Recall@5 | MRR | Tables sent @5 | Δ C@5 vs dense [95% CI] |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
+            f"Reranker check: full {_pct(t['rerank_check']['full']['coverage'])}, "
+            f"full_rerank {_pct(t['rerank_check']['full_rerank']['coverage'])}.",
         ]
-        dense = ret.get((ds, "dense"))
-        for n in methods:
-            run = ret[(ds, n)]
-            s5, s10 = run["meta"]["summary"]["k=5"], run["meta"]["summary"]["k=10"]
-            ci = Stats.bootstrap(_cov(run, 5), n=nboot, seed=seed)
+    t2 = results / "tuning" / "bird_train_tune_e2e.json"
+    if t2.exists():
+        t = json.loads(t2.read_text())
+        md += [
+            "",
+            f"γ and k (agent runs, n = {t['meta']['n']}, metric EX): chosen γ = "
+            f"{t['chosen']['gamma']}, k = {t['chosen']['k']}.",
+            "",
+            "| γ | k | EX | Recovery |",
+            "| --- | --- | --- | --- |",
+        ]
+        md += [
+            f"| {x['gamma']} | {x['k']} | {_pct(x['ex'])} | {_pct(x['recovery_rate'])} |"
+            for x in t["trials"]
+        ]
+
+    # ---- retrieval tables ---------------------------------------------------------------
+    def retrieval_table(ds: str, methods: list[str], variant: str = "") -> list[str]:
+        head = (
+            "| Method | "
+            + " | ".join(f"R@{k} | C@{k}" for k in ks)
+            + f" | MRR | Tables sent @{ks[0]} | Δ C@{ks[0]} vs {ref} |"
+        )
+        sep = "| --- " * (2 * len(ks) + 4) + "|"
+        lines = [head, sep]
+        base = run_of(ds, ref, variant)
+        for mth in methods:
+            run = run_of(ds, mth, variant)
+            if run is None:
+                continue
+            s = run["meta"]["summary"]
+            cells = [f"{_pct(s[f'k={k}']['recall'])} | {_pct(s[f'k={k}']['coverage'])}" for k in ks]
             delta = ""
-            if dense and n != "dense":
-                delta = _ci(Stats.bootstrap(_cov(run, 5), _cov(dense, 5), n=nboot, seed=seed))
-            md.append(
-                f"| {n} | {_ci(ci)} | {_pct(s10['coverage'])} | {_pct(s5['recall'])} | "
-                f"{s5['mrr']:.3f} | {s5['tables_sent']:.2f} | {delta} |"
+            if base is not None and mth != ref:
+                a, b = _vals(run, ks[0]), _vals(base, ks[0])
+                common = sorted(set(a) & set(b))
+                delta = _ci(
+                    Stats.bootstrap(
+                        [a[q] for q in common], [b[q] for q in common], n=nboot, seed=seed
+                    )
+                )
+            lines.append(
+                f"| {LABELS.get(mth, mth)} | "
+                + " | ".join(cells)
+                + f" | {s[f'k={ks[0]}']['mrr']:.3f} | {s[f'k={ks[0]}']['tables_sent']:.2f} "
+                f"| {delta} |"
             )
-            for k in cfg.eval.ks:
-                s = run["meta"]["summary"][f"k={k}"]
+            for k in ks:
                 csv_rows.append(
                     {
                         "kind": "retrieval",
                         "dataset": ds,
-                        "method": n,
+                        "variant": variant,
+                        "method": mth,
                         "k": k,
-                        **s,
+                        **s[f"k={k}"],
                         "config_hash": run["meta"]["config_hash"],
                         "git_commit": run["meta"]["git_commit"],
                     }
                 )
+        return lines
+
+    for title, methods, datasets in (
+        ("E1: question-only baselines (B1-B3)", E1, list(DATASETS)),
+        ("E2 (RQ1): evidence conditioning (BIRD; Spider has no evidence)", E2, ["bird_dev_pooled"]),
+        ("E4 (RQ3): structure on top of neural retrieval, vs B5/B6", E4, list(DATASETS)),
+    ):
+        md += ["", f"## {title}", ""]
+        for ds in datasets:
+            lines = retrieval_table(ds, methods)
+            if len(lines) > 2:
+                md += [f"**{DATASETS[ds]}**", "", *lines, ""]
+
+    # pooled vs per-database harness check
+    per_db = [s for s in ret if _parse(s)[1] == "per_db"]
+    if per_db:
+        md += [
+            "## Pooled vs per-database retrieval",
+            "",
+            "| Dataset | Method | " + " | ".join(f"C@{k} pooled | C@{k} per-DB" for k in ks) + " |",
+            "| --- " * (2 + 2 * len(ks)) + "|",
+        ]
+        for stem in sorted(per_db):
+            ds, _, mth = _parse(stem)
+            pooled = run_of(ds, mth)
+            sp = ret[stem]["meta"]["summary"]
+            cells = [
+                f"{_pct(pooled['meta']['summary'][f'k={k}']['coverage']) if pooled else ''} | "
+                f"{_pct(sp[f'k={k}']['coverage'])}"
+                for k in ks
+            ]
+            md.append(
+                f"| {DATASETS.get(ds, ds)} | {LABELS.get(mth, mth)} | " + " | ".join(cells) + " |"
+            )
+
+    # breakdowns
+    for ds in DATASETS:
+        methods = [m for m in dict.fromkeys(E1 + E2 + E4) if run_of(ds, m)]
+        if not methods:
+            continue
+        k = ks[0]
+        diffs = sorted(
+            {r["difficulty"] for m in methods for r in run_of(ds, m)["rows"] if r.get("difficulty")}
+        )
+        cols = [f"{b} gold" for b in BUCKETS] + ["pure join table", "no join table"] + diffs
         md += [
             "",
-            f"Coverage@5 by number of gold tables ({dname}):",
+            f"## Breakdown, C@{k}: {DATASETS[ds]}",
             "",
-            "| Method | " + " | ".join(f"{b} tables" for b in BUCKETS) + " |",
-            "| --- | " + " | ".join("---" for _ in BUCKETS) + " |",
+            "Pure join table = a gold table whose name shares no word with the question "
+            "(multi-table questions only)."
+            + (" Difficulty is BIRD's label (no evidence-category labels exist)." if diffs else ""),
+            "",
+            "| Method | " + " | ".join(cols) + " |",
+            "| --- " * (len(cols) + 1) + "|",
         ]
         series = {}
-        for n in methods:
-            run = ret[(ds, n)]
-            vals = []
-            cells = []
-            for b in BUCKETS:
-                xs = _cov(run, 5, b)
-                vals.append(sum(xs) / len(xs) if xs else 0.0)
-                cells.append(f"{_pct(vals[-1])} (n={len(xs)})")
-            series[n] = vals
-            md.append(f"| {n} | " + " | ".join(cells) + " |")
-        keep = [
-            m for m in ("bm25", "dense", "concat_evidence", "state_aware", "full") if m in series
-        ]
+        for m in methods:
+            run = run_of(ds, m)
+            groups = [{"bucket": b} for b in BUCKETS] + [
+                {"join_table": True},
+                {"join_table": False},
+            ]
+            groups += [{"difficulty": d} for d in diffs]
+            cells, vals = [], []
+            for g in groups:
+                xs = list(_vals(run, k, **g).values())
+                v = _mean(xs)
+                vals.append(v or 0.0)
+                cells.append(f"{_pct(v)} (n={len(xs)})")
+            series[LABELS.get(m, m)] = vals[: len(BUCKETS)]
+            md.append(f"| {LABELS.get(m, m)} | " + " | ".join(cells) + " |")
+        keep = {
+            LABELS[m]: series[LABELS[m]]
+            for m in ("bm25", "dense", "b3", "state_aware", "full")
+            if LABELS[m] in series
+        }
         fig = rep.bar_plot(
             [f"{b} gold" for b in BUCKETS],
-            {m: series[m] for m in keep},
-            f"{dname}: coverage@5 by number of gold tables",
-            "coverage@5 (%)",
+            keep,
+            f"{DATASETS[ds]}: coverage@{k} by number of gold tables",
+            f"coverage@{k} (%)",
             f"coverage_by_gold_{ds}.png",
         )
         md += ["", f"![coverage by gold tables]({Path('..') / fig.relative_to(results.parent)})"]
 
-    # ---- end to end
+    # retrieved evidence check
+    rev = [s for s in ret if _parse(s)[1] == "retrieved_evidence"]
+    if rev:
+        md += [
+            "",
+            "## Retrieved instead of hand-written evidence (BIRD)",
+            "",
+            "P = the evidence of the most similar BIRD train question (top-1 by question "
+            "similarity), instead of BIRD's own hand-written evidence.",
+            "",
+            "| Method | " + " | ".join(f"C@{k} gold P | C@{k} retrieved P" for k in ks) + " |",
+            "| --- " * (1 + 2 * len(ks)) + "|",
+        ]
+        for stem in sorted(rev):
+            ds, _, mth = _parse(stem)
+            gold = run_of(ds, mth)
+            sr = ret[stem]["meta"]["summary"]
+            cells = [
+                f"{_pct(gold['meta']['summary'][f'k={k}']['coverage']) if gold else ''} | "
+                f"{_pct(sr[f'k={k}']['coverage'])}"
+                for k in ks
+            ]
+            md.append(f"| {LABELS.get(mth, mth)} | " + " | ".join(cells) + " |")
+
+    # ---- end to end -----------------------------------------------------------------------
     if e2e:
         md += [
             "",
-            "## End-to-end (X4, X5)",
+            "## E3 (RQ2) and E5: end to end",
             "",
             "EX = result set equals gold. Recovery = failed attempts missing a gold table where "
-            "the next attempt added one. McNemar is against `dense__frozen` on the same questions. "
-            "Latency is wall time per question on the machine that ran the agent, and runs share cached "
-            "LLM answers (identical prompts are answered once), so it is not a cold per-question latency.",
+            f"the next attempt added one. McNemar against `{ref}__frozen` on the same questions. "
+            "Mean ± std over the dev samples (seeds) when more than one was run.",
             "",
-            "| Dataset | Run | EX [95% CI] | McNemar p vs dense | Recovery | First attempt ok | Avg calls | p50 s | p95 s |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Run | Sample seed | EX [95% CI] | McNemar p vs B3 | Recovery | First attempt ok "
+            "| Avg calls | p50 s | p95 s |",
+            "| --- " * 9 + "|",
         ]
+        by_run: dict[str, list[float]] = {}
         ex_series: dict[str, list[float]] = {}
-        for (ds, name), run in sorted(e2e.items()):
-            s = run["meta"]["summary"]
-            flags = [bool(r["ex"]) for r in run["rows"]]
-            ci = Stats.bootstrap([float(f) for f in flags], n=nboot, seed=seed)
-            base = e2e.get((ds, "dense__frozen"))
+        for _, run in sorted(e2e.items()):
+            m, s = run["meta"], run["meta"]["summary"]
+            name = f"{m['method']}__{m['mode']}"
+            sd = m.get("sample_seed", 42)
+            flags = {r["qid"]: bool(r["ex"]) for r in run["rows"]}
+            ci = Stats.bootstrap([float(f) for f in flags.values()], n=nboot, seed=seed)
             p = ""
-            if base and name != "dense__frozen":
-                bmap = {r["qid"]: bool(r["ex"]) for r in base["rows"]}
-                common = [r["qid"] for r in run["rows"] if r["qid"] in bmap]
-                amap = {r["qid"]: bool(r["ex"]) for r in run["rows"]}
-                p = f"{Stats.mcnemar([amap[q] for q in common], [bmap[q] for q in common])['p_value']:.3f}"
-            md.append(
-                f"| {DATASETS.get(ds, ds)} | {name} | {_ci(ci)} | {p} | "
-                f"{_pct(s['recovery_rate'])} ({s['recovered']}/{s['eligible_failed_attempts']}) | "
-                f"{_pct(s['first_attempt_ok'])} | {s['avg_calls']:.2f} | {s['latency_p50_s']:.1f} | "
-                f"{s['latency_p95_s']:.1f} |"
+            base = next(
+                (
+                    r
+                    for r in e2e.values()
+                    if r["meta"]["method"] == ref
+                    and r["meta"]["mode"] == "frozen"
+                    and r["meta"].get("sample_seed", 42) == sd
+                    and r["meta"]["config"]["dataset"] == m["config"]["dataset"]
+                ),
+                None,
             )
-            ex_series.setdefault(name, [0.0] * len(DATASETS))[list(DATASETS).index(ds)] = s["ex"]
+            if base and name != f"{ref}__frozen":
+                bmap = {r["qid"]: bool(r["ex"]) for r in base["rows"]}
+                common = [q for q in flags if q in bmap]
+                p = f"{Stats.mcnemar([flags[q] for q in common], [bmap[q] for q in common])['p_value']:.3f}"
+            md.append(
+                f"| {name} | {sd} | {_ci(ci)} | {p} | {_pct(s['recovery_rate'])} "
+                f"({s['recovered']}/{s['eligible_failed_attempts']}) | {_pct(s['first_attempt_ok'])} "
+                f"| {s['avg_calls']:.2f} | {s['latency_p50_s']:.1f} | {s['latency_p95_s']:.1f} |"
+            )
+            by_run.setdefault(name, []).append(s["ex"])
+            if sd == 42:
+                ex_series[name] = [s["ex"]]
             csv_rows.append(
                 {
                     "kind": "e2e",
-                    "dataset": ds,
+                    "dataset": m["config"]["dataset"],
                     "method": name,
+                    "sample_seed": sd,
                     **s,
-                    "config_hash": run["meta"]["config_hash"],
-                    "git_commit": run["meta"]["git_commit"],
+                    "config_hash": m["config_hash"],
+                    "git_commit": m["git_commit"],
                 }
             )
-        fig = rep.bar_plot(
-            list(DATASETS.values()), ex_series, "Execution accuracy", "EX (%)", "ex_by_run.png"
-        )
-        md += ["", f"![EX]({Path('..') / fig.relative_to(results.parent)})"]
-        # rule retrieval quality (ERP)
-        erp_run = next((r for (d, _), r in e2e.items() if d == "erp"), None)
-        if erp_run:
-            from schemascout.catalog import ErpLoader
-
-            gold = {
-                e.qid: set(e.gold_rule_ids)
-                for e in ErpLoader(cfg.resolve(cfg.paths.erp_questions)).load()
-            }
-            need = [r for r in erp_run["rows"] if gold.get(r["qid"])]
-            hit_any = sum(bool(gold[r["qid"]] & set(r["evidence_ids"])) for r in need)
-            hit_all = sum(gold[r["qid"]] <= set(r["evidence_ids"]) for r in need)
+        multi = {n: v for n, v in by_run.items() if len(v) > 1}
+        if multi:
+            md += ["", "| Run | EX mean ± std over seeds | Seeds |", "| --- | --- | --- |"]
             md += [
-                "",
-                f"ERP business-rule retrieval (top {cfg.rules.k} chunks, {len(need)} questions that need a rule): "
-                f"at least one gold rule retrieved {_pct(hit_any / len(need))}%, all gold rules "
-                f"{_pct(hit_all / len(need))}%.",
+                f"| {n} | {100 * statistics.mean(v):.1f} ± {100 * statistics.stdev(v):.1f} | {len(v)} |"
+                for n, v in sorted(multi.items())
             ]
+        if ex_series:
+            fig = rep.bar_plot(
+                ["BIRD dev"], ex_series, "Execution accuracy", "EX (%)", "ex_by_run.png"
+            )
+            md += ["", f"![EX]({Path('..') / fig.relative_to(results.parent)})"]
+
+    ea = results / "error_analysis" / "summary.json"
+    if ea.exists():
+        data = json.loads(ea.read_text())
+        md += [
+            "",
+            "## Error analysis (are missing tables a cause of failed SQL?)",
+            "",
+            "Automatic first labels for every wrong answer; a sample of 30 per run is in "
+            "`results/error_analysis/*__sample30.csv` for hand labelling.",
+            "",
+            "| Run | Failures | Missed table | Wrong column | Model error | Wrong logic/join "
+            "| Missing-table share | First-attempt errors with a missing table |",
+            "| --- " * 8 + "|",
+        ]
+        for stem, d in sorted(data.items()):
+            if stem not in e2e:
+                continue
+            c = d["auto_labels"]
+            md.append(
+                f"| {stem} | {d['failures']} | {c.get('missed_table', 0)} | "
+                f"{c.get('wrong_column', 0)} | {c.get('model_error', 0)} | "
+                f"{c.get('wrong_logic_or_join', 0)} | {_pct(d['missing_table_share_of_failures'])} "
+                f"| {d['first_attempt_errors_with_missing_gold_table']}/{d['first_attempt_errors']} |"
+            )
+
+    fk = results / "fk_stats.json"
+    if fk.exists():
+        data = json.loads(fk.read_text())
+        md += [
+            "",
+            "## Missing foreign keys",
+            "",
+            "| Dataset | DBs | DBs without FKs | Tables | Tables without FKs | Multi-table questions "
+            "| Gold tables not FK-connected |",
+            "| --- " * 7 + "|",
+        ]
+        for ds, d in data.items():
+            md.append(
+                f"| {DATASETS.get(ds, ds)} | {d['databases']} | {d['databases_without_fk']} | "
+                f"{d['tables']} | {d['tables_without_fk']} | {d['multi_table_questions']} | "
+                f"{d['gold_not_fk_connected']} ({_pct(d['gold_not_fk_connected_share'])}%) |"
+            )
+
+    # ---- ERP case study (qualitative; earlier settings, see configs/erp.yaml) -------------
+    erp = {s: r for s, r in ret_all.items() if _parse(s)[0] == "erp"}
+    if erp:
+        md += [
+            "",
+            "## ERP case study (qualitative)",
+            "",
+            "The proposal's qualitative case study of policy-conditioned retrieval, on the "
+            "synthetic ERP schema; produced earlier with the settings pinned in configs/erp.yaml.",
+            "",
+            "| Method | C@5 | C@10 |",
+            "| --- | --- | --- |",
+        ]
+        for stem, run in sorted(erp.items()):
+            s = run["meta"]["summary"]
+            md.append(
+                f"| {_parse(stem)[2]} | {_pct(s['k=5']['coverage'])} | "
+                f"{_pct(s.get('k=10', {}).get('coverage'))} |"
+            )
 
     rep.write_csv(csv_rows)
-    out = cfg.resolve("docs/results.md")
-    out.write_text("\n".join(md) + "\n")
-    typer.echo(f"wrote {out} and {results / 'summary.csv'}")
+    out_path = cfg.resolve(out)
+    out_path.write_text("\n".join(md) + "\n")
+    typer.echo(f"wrote {out_path} and {results / 'summary.csv'}")
 
 
 if __name__ == "__main__":

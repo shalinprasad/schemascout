@@ -91,21 +91,60 @@ class RuleRetriever:
         return [self.chunks[i] for i in best[:k]]
 
 
-class EvidenceProvider:
-    """P_i: BIRD's hand-written evidence, or the top rule chunks for ERP questions."""
+class NearestEvidenceRetriever:
+    """Evidence as an agent would get it without hand-written hints: the evidence of the
+    most similar BIRD train question (top-1 by question cosine, same encoder).
 
-    def __init__(self, rule_retriever: RuleRetriever | None = None, k: int = 3) -> None:
+    BIRD train and dev share no databases, so the evidence can only help through
+    general knowledge (formulas, value codes), never by naming the dev question's
+    columns directly.
+    """
+
+    def __init__(self, pool: list[Example], encoder: Encoder) -> None:
+        self.pool = [e for e in pool if e.evidence.strip()]
+        self.encoder = encoder
+        self.matrix = encoder.encode(
+            [encoder.query_prefix + e.question for e in self.pool]
+            if hasattr(encoder, "query_prefix")
+            else [e.question for e in self.pool]
+        )
+
+    def nearest(self, question: str) -> Example | None:
+        """The pool question most similar to `question` (ties: lowest qid)."""
+        if not self.pool:
+            return None
+        sims = self.matrix @ self.encoder.query(question)
+        best = max(range(len(self.pool)), key=lambda i: (sims[i], -i))
+        return self.pool[best]
+
+
+class EvidenceProvider:
+    """P_i: BIRD's hand-written evidence (or the nearest train question's evidence),
+    the top rule chunks for ERP questions, and nothing for Spider."""
+
+    def __init__(
+        self,
+        rule_retriever: RuleRetriever | None = None,
+        k: int = 3,
+        nearest: NearestEvidenceRetriever | None = None,
+    ) -> None:
         self.rule_retriever = rule_retriever
         self.k = k
+        self.nearest = nearest
 
     def chunks(self, example: Example) -> list[RuleChunk]:
-        if example.source == "bird" or self.rule_retriever is None:
+        if example.source != "erp" or self.rule_retriever is None:
             return []
         return self.rule_retriever.retrieve(example.question, self.k)
 
     def get(self, example: Example) -> str:
         if example.source == "bird":
+            if self.nearest is not None:
+                hit = self.nearest.nearest(example.question)
+                return hit.evidence if hit else ""
             return example.evidence
+        if example.source == "spider":
+            return ""
         return format_rules(self.chunks(example))
 
 

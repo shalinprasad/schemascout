@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -41,8 +42,37 @@ class RerankCfg(BaseModel):
     enabled: bool = False
     model: str = "BAAI/bge-reranker-base"
     depth: int = 20
-    # "cuda" on a GPU machine; the bi-encoder always stays on CPU so rankings match.
+    # "cuda" on a GPU machine (or set SCHEMASCOUT_DEVICE=cuda).
     device: str = "cpu"
+    # What the cross-encoder reads: "question" (B3: question only) or "state"
+    # (q + P + ê joined, used when the reranker sits on top of evidence-aware retrieval).
+    query: Literal["question", "state"] = "state"
+
+
+class AppendCfg(BaseModel):
+    """B4 (MURRE-style supplement): append the top-n tables of a first pass to the query."""
+
+    n: int = 3
+
+
+class CrushCfg(BaseModel):
+    """B5 (CRUSH4SQL, reimplemented): LLM-hallucinated schema + collective selection."""
+
+    # Schema elements (columns) kept for greedy selection, as in the CRUSH code (TOPK).
+    top_elements: int = 100
+
+
+class JarCfg(BaseModel):
+    """B6 (JAR): mixed-integer program over the dense top candidates."""
+
+    candidates: int = 20  # t_num in the JAR code
+    # Objective weights w1..w5 from the JAR code (BIRD with a dense coarse retriever).
+    weights: list[float] = Field(default_factory=lambda: [3.0, 8.0, 1.0, 3.0, 1.0])
+    # Keep only the strongest column pairs per table pair (keeps the MIP solvable).
+    max_col_pairs: int = 5
+    time_limit_s: int = 60
+    # Distinct values read per column for the value-overlap (Jaccard) score.
+    max_values: int = 100_000
 
 
 class AgentCfg(BaseModel):
@@ -51,7 +81,7 @@ class AgentCfg(BaseModel):
 
 
 class LLMCfg(BaseModel):
-    model: str = "qwen2.5-coder:3b"
+    model: str = "qwen2.5:7b-instruct"
     temperature: float = 0.0
     timeout_s: int = 120
     # Ollama's default context is too small for 5+ tables of DDL plus evidence.
@@ -68,8 +98,20 @@ class RulesCfg(BaseModel):
     k: int = 3
 
 
+class EvidenceCfg(BaseModel):
+    # "gold": BIRD's hand-written evidence. "retrieved": the evidence of the most similar
+    # BIRD train question (proposal: check that results hold without hand-written P).
+    source: Literal["gold", "retrieved"] = "gold"
+
+
 class PathsCfg(BaseModel):
     bird_dir: str = "data/bird"
+    bird_train_dir: str = "data/bird_train"
+    spider_dir: str = "data/spider"
+    # Column list that defines SpiderUnion (from the CRUSH4SQL repository).
+    spider_union_list: str = "data/spider/spider_UNION.txt"
+    # JAR's published query decompositions (data/<dataset>/decomp.json + dev.json).
+    jar_dir: str = "data/jar"
     erp_db: str = "data/erp/erp.sqlite"
     erp_dictionary: str = "data/erp/data_dictionary.json"
     rules_dir: str = "data/rules"
@@ -82,22 +124,44 @@ class PathsCfg(BaseModel):
 
 
 class EvalCfg(BaseModel):
-    ks: list[int] = Field(default_factory=lambda: [5, 10])
-    tune_frac: float = 0.3
-    e2e_sample: int = 150
+    ks: list[int] = Field(default_factory=lambda: [5, 10, 20])
+    # Held-out tuning split drawn from BIRD train (never from dev).
+    train_tune_n: int = 1500
+    # Smaller BIRD-train sample for the GPU tuning of gamma and k (agent runs).
+    train_e2e_n: int = 100
+    e2e_sample: int = 500
     bootstrap: int = 1000
+    # Method every other method is compared against (proposal: B3).
+    reference: str = "b3"
 
 
 class Config(BaseModel):
     """All settings for one run. Use `Config.load(path)`."""
 
-    dataset: Literal["bird_dev_pooled", "erp"] = "bird_dev_pooled"
-    retriever: Literal["bm25", "dense", "concat_evidence", "state_aware"] = "state_aware"
-    embed_model: str = "BAAI/bge-small-en-v1.5"
+    dataset: Literal["bird_dev_pooled", "bird_train_pooled", "spider_union", "erp"] = (
+        "bird_dev_pooled"
+    )
+    retriever: Literal[
+        "bm25", "dense", "concat_evidence", "state_aware", "append_tables", "crush", "jar"
+    ] = "state_aware"
+    embed_model: str = "BAAI/bge-base-en-v1.5"
+    # BGE v1.5 query instruction (added to queries only, never to table documents).
+    embed_query_prefix: str = "Represent this sentence for searching relevant passages: "
+    # "cuda" on a GPU machine (or set SCHEMASCOUT_DEVICE=cuda).
+    embed_device: str = "cpu"
+    # "pooled": search all tables of the dataset; "per_db": only the question's database.
+    scope: Literal["pooled", "per_db"] = "pooled"
     table_doc: TableDocOpts = Field(default_factory=TableDocOpts)
     fusion: FusionCfg = Field(default_factory=FusionCfg)
     structure: StructureCfg = Field(default_factory=StructureCfg)
     rerank: RerankCfg = Field(default_factory=RerankCfg)
+    append: AppendCfg = Field(default_factory=AppendCfg)
+    crush: CrushCfg = Field(default_factory=CrushCfg)
+    jar: JarCfg = Field(default_factory=JarCfg)
+    evidence: EvidenceCfg = Field(default_factory=EvidenceCfg)
+    # Which ablation is "full SchemaScout" ("full" or "full_rerank"): chosen on BIRD
+    # train by scripts/tune.py (the reranker stays only if it helps there).
+    full_method: str = "full"
     k: int = 5
     m: int = 20
     agent: AgentCfg = Field(default_factory=AgentCfg)
@@ -118,6 +182,10 @@ class Config(BaseModel):
                 data = deep_merge(data, yaml.safe_load(Path(path).read_text()) or {})
         for key, value in overrides.items():
             set_dotted(data, key, value)
+        # One switch for a GPU machine (Colab): both neural models move to that device.
+        if device := os.environ.get("SCHEMASCOUT_DEVICE"):
+            data["embed_device"] = device
+            data.setdefault("rerank", {})["device"] = device
         return cls.model_validate(data)
 
     def hash(self) -> str:

@@ -1,3 +1,7 @@
-# Grids from docs/spec.md Phase 2 (used by scripts/tune.py on the tune split only).
+# Grids for scripts/tune.py (BIRD train tune split only; course proposal).
 beta: [0.0, 0.25, 0.5, 0.75, 1.0]
 fk_lambda: [0.0, 0.1, 0.2, 0.3]
+max_path_hops: [1, 2, 3]          # join-path expansion depth
+# Agent-based grid for scripts/tune_e2e.py (GPU): error weight and tables sent.
+gamma: [0.0, 0.25, 0.5, 0.75, 1.0]
+k: [5, 10]
