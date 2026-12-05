@@ -16,6 +16,7 @@ class CrossEncoderReranker:
         depth: int = 20,
         device: str = "cpu",
         query: str = "state",
+        batch_size: int = 32,
     ) -> None:
         self.model_name = model_name
         self.docs = docs
@@ -23,6 +24,7 @@ class CrossEncoderReranker:
         self.device = device
         # "question": read q only (B3). "state": read q + P + ê joined.
         self.query_mode = query
+        self.batch_size = batch_size
         self._model = None
 
     @property
@@ -41,7 +43,8 @@ class CrossEncoderReranker:
         head, tail = ranking[: self.depth], ranking[self.depth :]
         if not head:
             return ranking
-        scores = self.model.predict([(query, self.docs[s.table_id]) for s in head])
+        pairs = [(query, self.docs[s.table_id]) for s in head]
+        scores = self.model.predict(pairs, batch_size=self.batch_size, show_progress_bar=False)
         for s, sc in zip(head, scores, strict=True):
             s.score = float(sc)
         # Tail stays below every reranked table.

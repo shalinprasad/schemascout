@@ -1,0 +1,5 @@
+# All 80 BIRD databases (11 dev + 69 train) pooled in one index; the 1,534 BIRD dev
+# questions and their gold tables are evaluated unchanged. Train schemas are only
+# distractors: no train question is ever evaluated.
+dataset: bird_pooled
+eval: {ks: [3, 5, 10, 20]}

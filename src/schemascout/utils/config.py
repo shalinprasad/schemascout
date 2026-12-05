@@ -38,10 +38,20 @@ class StructureCfg(BaseModel):
     max_path_hops: int = 3
 
 
+class BM25Cfg(BaseModel):
+    """BM25 (B1) parameters, passed to bm25s.BM25 explicitly so runs record them."""
+
+    k1: float = 0.9
+    b: float = 0.4
+    method: Literal["lucene", "robertson", "atire", "bm25l", "bm25+"] = "lucene"
+
+
 class RerankCfg(BaseModel):
     enabled: bool = False
     model: str = "BAAI/bge-reranker-base"
     depth: int = 20
+    # Pairs per CrossEncoder.predict call (32 = the library default used before).
+    batch_size: int = 32
     # "cuda" on a GPU machine (or set SCHEMASCOUT_DEVICE=cuda).
     device: str = "cpu"
     # What the cross-encoder reads: "question" (B3: question only) or "state"
@@ -138,9 +148,11 @@ class EvalCfg(BaseModel):
 class Config(BaseModel):
     """All settings for one run. Use `Config.load(path)`."""
 
-    dataset: Literal["bird_dev_pooled", "bird_train_pooled", "spider_union", "erp"] = (
-        "bird_dev_pooled"
-    )
+    # bird_pooled: tables of all BIRD dev + train databases in one index; only the dev
+    # questions are evaluated (train schemas are distractors).
+    dataset: Literal[
+        "bird_dev_pooled", "bird_pooled", "bird_train_pooled", "spider_union", "erp"
+    ] = "bird_dev_pooled"
     retriever: Literal[
         "bm25", "dense", "concat_evidence", "state_aware", "append_tables", "crush", "jar"
     ] = "state_aware"
@@ -152,6 +164,7 @@ class Config(BaseModel):
     # "pooled": search all tables of the dataset; "per_db": only the question's database.
     scope: Literal["pooled", "per_db"] = "pooled"
     table_doc: TableDocOpts = Field(default_factory=TableDocOpts)
+    bm25: BM25Cfg = Field(default_factory=BM25Cfg)
     fusion: FusionCfg = Field(default_factory=FusionCfg)
     structure: StructureCfg = Field(default_factory=StructureCfg)
     rerank: RerankCfg = Field(default_factory=RerankCfg)

@@ -30,11 +30,14 @@ def git_commit() -> str:
 
 
 def run_metadata(cfg: Config, **extra: Any) -> dict[str, Any]:
-    """Config, its hash and the git commit, saved next to every result."""
+    """Config, its hash, the git commit, the encoder and the index hash, saved next to
+    every result (encoder and index are also inside `config`; top level for audits)."""
     return {
         "config": cfg.model_dump(mode="json"),
         "config_hash": cfg.hash(),
         "git_commit": git_commit(),
+        "encoder": cfg.embed_model,
+        "index_hash": cfg.index_hash(),
         **extra,
     }
 

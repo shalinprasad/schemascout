@@ -92,7 +92,7 @@ def test_pipeline_end_to_end(tiny_catalog, fake_encoder, tmp_path) -> None:
 
 
 class _FakeCE:
-    def predict(self, pairs):
+    def predict(self, pairs, **kwargs):  # batch_size etc. as in CrossEncoder.predict
         return [float("vendor" in d.lower()) for _, d in pairs]
 
 

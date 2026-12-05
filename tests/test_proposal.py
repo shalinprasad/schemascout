@@ -201,7 +201,7 @@ class _QueryEchoCE:
     def __init__(self) -> None:
         self.queries: list[str] = []
 
-    def predict(self, pairs):
+    def predict(self, pairs, **kwargs):  # batch_size etc. as in CrossEncoder.predict
         self.queries += [q for q, _ in pairs]
         return [0.0 for _ in pairs]
 

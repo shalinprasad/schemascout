@@ -19,13 +19,17 @@ class BM25TableRetriever(BaseTableRetriever):
 
     name = "bm25"
 
-    def __init__(self, docs: dict[str, str]) -> None:
+    def __init__(
+        self, docs: dict[str, str], k1: float = 0.9, b: float = 0.4, method: str = "lucene"
+    ) -> None:
         self.ids = sorted(docs)
         self.docs = docs
+        self.k1, self.b, self.method = k1, b, method
         self._bm25: bm25s.BM25 | None = None
 
     def build(self) -> BM25TableRetriever:
-        self._bm25 = bm25s.BM25()
+        # Parameters are always passed explicitly (config `bm25`), never library defaults.
+        self._bm25 = bm25s.BM25(k1=self.k1, b=self.b, method=self.method)
         self._bm25.index([tokenize(self.docs[i]) for i in self.ids], show_progress=False)
         return self
 

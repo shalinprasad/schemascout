@@ -61,6 +61,7 @@ class RetrievalPipeline:
                 cfg.rerank.depth,
                 cfg.rerank.device,
                 cfg.rerank.query,
+                cfg.rerank.batch_size,
             )
             if cfg.rerank.enabled
             else None
@@ -74,7 +75,8 @@ class RetrievalPipeline:
     def _make_retriever(self) -> BaseTableRetriever:
         cfg = self.cfg
         if cfg.retriever == "bm25":
-            return BM25TableRetriever(self.docs).build()
+            b = cfg.bm25
+            return BM25TableRetriever(self.docs, b.k1, b.b, b.method).build()
         if self.encoder is None:
             self.encoder = Encoder(
                 cfg.embed_model, query_prefix=cfg.embed_query_prefix, device=cfg.embed_device

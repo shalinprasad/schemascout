@@ -1,10 +1,11 @@
 """Retrieval experiments E1, E2, E4 (course proposal) for one dataset config.
 
-For each method in configs/ablations/, merges: dataset config -> tuned.yaml (if
-present) -> ablation config, then writes per-question rows to
+For each method in configs/ablations/, merges: dataset config -> tuned.yaml
+(required unless --allow-untuned) -> ablation config, then writes per-question rows to
 results/runs/retrieval__<dataset>[__per_db][__<tag>]__<method>.jsonl with a .meta.json.
-BIRD dev and SpiderUnion are evaluated on all their questions; BIRD train is only for
-tuning (scripts/tune.py) and is refused here.
+BIRD dev, bird_pooled (dev questions over dev + train tables) and SpiderUnion are
+evaluated on all their questions; BIRD train is only for tuning (scripts/tune.py) and
+is refused here. On BIRD, every gold table must be in the index or the run stops.
 """
 
 from pathlib import Path
@@ -15,6 +16,7 @@ from schemascout.eval.runner import evaluate_retrieval, summarize
 from schemascout.utils.config import Config
 from schemascout.utils.tracer import Tracer, run_metadata
 from schemascout.workspace import (
+    check_gold_in_index,
     load_catalog,
     load_examples,
     make_encoder,
@@ -33,18 +35,28 @@ DEFAULT_METHODS = (
 
 def main(
     config: str = typer.Option("configs/bird.yaml"),
-    tuned: str = typer.Option("configs/tuned.yaml", help="Merged if the file exists"),
+    tuned: str = typer.Option("configs/tuned.yaml", help="Tuned weights (required)"),
     methods: str = typer.Option(DEFAULT_METHODS, help="Comma list of configs/ablations names"),
     scope: str = typer.Option("pooled", help="pooled, or per_db (harness check)"),
     evidence: str = typer.Option("gold", help="gold, or retrieved (BIRD train top-1)"),
     tag: str = typer.Option("", help="Suffix for output names"),
+    allow_untuned: bool = typer.Option(
+        False, help="Run without tuned.yaml on purpose (config defaults; recorded in metadata)"
+    ),
 ) -> None:
     base = Config.load(config, **{"scope": scope, "evidence.source": evidence})
     if base.dataset == "bird_train_pooled":
         raise typer.BadParameter("BIRD train is for tuning only; report on dev")
     tuned_path = base.resolve(tuned) if Path(base.resolve(tuned)).exists() else None
+    # A failed tuning step must not silently fall back to the default weights.
+    if tuned_path is None and not allow_untuned:
+        raise typer.BadParameter(
+            f"{tuned} not found: run scripts/tune.py first, or pass --allow-untuned"
+        )
     encoder = make_encoder(base)
     examples = load_examples(base, "all")
+    if base.dataset in ("bird_dev_pooled", "bird_pooled"):
+        check_gold_in_index(examples, load_catalog(base))
     ev = make_evidence(base, encoder)
     ev_cache = {e.qid: ev.get(e) for e in examples}  # same P for every method
     llm = None
@@ -79,6 +91,7 @@ def main(
             split="all",
             n=len(examples),
             tuned_file=str(tuned_path) if tuned_path else None,
+            untuned=tuned_path is None,
             summary=summary,
         )
         with Tracer(out, meta) as tr:

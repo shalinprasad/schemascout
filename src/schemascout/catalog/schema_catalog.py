@@ -143,6 +143,25 @@ class SchemaCatalog:
         return cat
 
     @classmethod
+    def merged(cls, *catalogs: SchemaCatalog) -> SchemaCatalog:
+        """One pooled catalog from several (bird_pooled = BIRD dev + BIRD train).
+
+        Databases must not repeat across the inputs. FKs stay inside their own
+        database, so the FK graph has no cross-database edges (checked here).
+        """
+        cat = cls()
+        for c in catalogs:
+            clash = set(c.db_paths) & set(cat.db_paths)
+            if clash:
+                raise ValueError(f"database in more than one catalog: {sorted(clash)}")
+            cat._tables.update(c._tables)
+            cat.db_paths.update(c.db_paths)
+        cross = [(a, b) for a, b in cat.fk_edges() if a.split(".")[0] != b.split(".")[0]]
+        if cross:
+            raise ValueError(f"cross-database FK edges: {cross[:3]}")
+        return cat
+
+    @classmethod
     def from_spider_union(
         cls, spider_dir: str | Path, union_list: str | Path, n_samples: int = 3
     ) -> SchemaCatalog:

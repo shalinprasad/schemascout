@@ -477,6 +477,48 @@ def main(
                 f"{_pct(s.get('k=10', {}).get('coverage'))} |"
             )
 
+    # ---- bird_pooled: dev questions over all 80 BIRD databases (dev + train tables) -----
+    pooled = [
+        m
+        for m in ["bm25", "dense", "b3", "concat_evidence", "b3_evidence"]
+        if run_of("bird_pooled", m)
+    ]
+    if pooled:
+        first = run_of("bird_pooled", pooled[0])["meta"]["summary"]
+        kp = sorted(int(key[2:]) for key in first if "|" not in key)  # ks of the run itself
+        md += [
+            "",
+            "## BIRD pooled: dev questions over all 80 BIRD databases (dev + train tables)",
+            "",
+            "Same 1,534 dev questions and gold tables; train schemas are distractors only.",
+            "",
+            "| Method | Gold tables | " + " | ".join(f"R@{k} | C@{k}" for k in kp) + " |",
+            "| --- " * (2 + 2 * len(kp)) + "|",
+        ]
+        for m in pooled:
+            run = run_of("bird_pooled", m)
+            s = run["meta"]["summary"]
+            for b in ["all", *BUCKETS]:
+                key = {k: f"k={k}" if b == "all" else f"k={k}|bucket={b}" for k in kp}
+                if key[kp[0]] not in s:
+                    continue
+                cells = [f"{_pct(s[key[k]]['recall'])} | {_pct(s[key[k]]['coverage'])}" for k in kp]
+                md.append(f"| {LABELS.get(m, m)} | {b} | " + " | ".join(cells) + " |")
+                for k in kp:
+                    csv_rows.append(
+                        {
+                            "kind": "retrieval",
+                            "dataset": "bird_pooled",
+                            "variant": "",
+                            "method": m,
+                            "k": k,
+                            **s[key[k]],
+                            "config_hash": run["meta"]["config_hash"],
+                            "git_commit": run["meta"]["git_commit"],
+                            "bucket": b,
+                        }
+                    )
+
     rep.write_csv(csv_rows)
     out_path = cfg.resolve(out)
     out_path.write_text("\n".join(md) + "\n")

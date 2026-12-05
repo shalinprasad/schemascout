@@ -6,9 +6,10 @@ embed_query_prefix: "Represent this sentence for searching relevant passages: "
 embed_device: cpu             # or set SCHEMASCOUT_DEVICE=cuda on a GPU machine
 scope: pooled                 # or per_db (harness check: search only the question's DB)
 table_doc: {descriptions: true, samples: 3, fk_neighbors: true, max_neighbors: 8}
+bm25: {k1: 0.9, b: 0.4, method: lucene}  # B1, passed to bm25s.BM25 explicitly
 fusion: {beta: 0.5, gamma: 0.5}   # tuned on BIRD train (configs/tuned.yaml)
 structure: {fk_lambda: 0.2, join_path: true, max_path_hops: 3}
-rerank: {enabled: false, model: BAAI/bge-reranker-base, depth: 20, query: state}
+rerank: {enabled: false, model: BAAI/bge-reranker-base, depth: 20, batch_size: 32, query: state}
 append: {n: 3}                # B4
 crush: {top_elements: 100}    # B5
 jar: {candidates: 20, weights: [3, 8, 1, 3, 1], max_col_pairs: 5, time_limit_s: 60, max_values: 100000}  # B6

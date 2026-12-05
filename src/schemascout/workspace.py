@@ -5,6 +5,8 @@ The catalog is cached as JSON under `indexes/<index hash>/` by build_index.py.
 Datasets and their splits (course proposal protocol):
 - bird_dev_pooled: `all` / `test` = all 1,534 dev questions (reported results);
   `e2e_sample` = the fixed agent sample (eval.e2e_sample questions).
+- bird_pooled: tables of all 80 BIRD databases (11 dev + 69 train) in one index;
+  `all` / `test` = the same 1,534 dev questions. Train questions are never loaded.
 - bird_train_pooled: `tune` = held-out tuning sample; `tune_e2e` = smaller sample of
   it for the agent-based tuning of gamma and k. Never reported.
 - spider_union: `all` / `test` = all Spider dev questions over the 876-table pool.
@@ -48,7 +50,11 @@ def build_catalog(cfg: Config) -> SchemaCatalog:
         )
     if cfg.dataset == "bird_train_pooled":
         return SchemaCatalog.from_bird(cfg.resolve(cfg.paths.bird_train_dir), n, split="train")
-    return SchemaCatalog.from_bird(cfg.resolve(cfg.paths.bird_dir), n)
+    dev = SchemaCatalog.from_bird(cfg.resolve(cfg.paths.bird_dir), n)
+    if cfg.dataset == "bird_pooled":
+        train = SchemaCatalog.from_bird(cfg.resolve(cfg.paths.bird_train_dir), n, split="train")
+        return SchemaCatalog.merged(dev, train)
+    return dev
 
 
 def load_catalog(cfg: Config) -> SchemaCatalog:
@@ -72,6 +78,16 @@ def all_examples(cfg: Config) -> list[Example]:
     return BirdLoader(cfg.resolve(cfg.paths.bird_dir)).load("dev")
 
 
+def check_gold_in_index(examples: list[Example], catalog: SchemaCatalog) -> None:
+    """Raise if any question has a gold table the index does not contain."""
+    known = set(catalog.ids())
+    missing = {e.qid: [t for t in e.gold_tables if t not in known] for e in examples}
+    missing = {q: m for q, m in missing.items() if m}
+    if missing:
+        first = list(missing.items())[:3]
+        raise ValueError(f"{len(missing)} questions have gold tables not in the index: {first}")
+
+
 def load_examples(cfg: Config, split: str | None = None) -> list[Example]:
     """All questions of the dataset, or only those of a saved split."""
     examples = all_examples(cfg)
@@ -79,7 +95,7 @@ def load_examples(cfg: Config, split: str | None = None) -> list[Example]:
         if cfg.dataset == "bird_train_pooled":
             raise ValueError("BIRD train is only used through its `tune` split")
         return examples
-    if cfg.dataset in ("erp", "spider_union"):
+    if cfg.dataset in ("erp", "spider_union", "bird_pooled"):
         raise ValueError(f"{cfg.dataset} has no `{split}` split")
     ids = set(load_ids(split_path(cfg, split)))
     return [e for e in examples if e.qid in ids]

@@ -4,7 +4,7 @@ BIN    := $(VENV)/bin
 PY     := $(BIN)/python -W ignore
 CONFIG ?= configs/bird.yaml
 
-.PHONY: setup data data-train data-spider data-baselines erp index splits tune tune-e2e eval e2e report demo test test-slow lint freeze all course
+.PHONY: setup data data-train data-spider data-baselines erp index splits tune tune-e2e eval e2e report demo test test-slow lint freeze all course bird-pooled
 
 ## Create the virtualenv and install the package with dev tools.
 setup:
@@ -107,3 +107,10 @@ lint:
 ## Pin exact versions (spec 5.2 step 7).
 freeze:
 	$(BIN)/pip freeze --exclude-editable > requirements.txt
+
+## bird_pooled: BIRD dev questions over all 80 BIRD databases (needs data + data-train).
+## B1-B3 and the evidence variants use no tuned weights, so --allow-untuned is deliberate.
+bird-pooled:
+	$(MAKE) index CONFIG=configs/bird_pooled.yaml
+	$(PY) scripts/run_retrieval.py --config configs/bird_pooled.yaml --allow-untuned \
+		--methods bm25,dense,b3,concat_evidence,b3_evidence
