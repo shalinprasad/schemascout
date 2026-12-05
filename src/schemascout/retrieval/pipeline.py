@@ -9,7 +9,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from schemascout.catalog.schema_catalog import SchemaCatalog
-from schemascout.catalog.table_doc import TableDocBuilder
+from schemascout.catalog.table_doc import TableDocBuilder, token_counter
 from schemascout.models import ScoredTable, State
 from schemascout.retrieval.base import BaseTableRetriever
 from schemascout.retrieval.crush import CrushRetriever
@@ -47,7 +47,10 @@ class RetrievalPipeline:
     ) -> None:
         self.cfg = cfg
         self.catalog = catalog
-        self.docs = docs or TableDocBuilder(catalog).build_all(cfg.table_doc)
+        if docs is None:
+            counter = token_counter(cfg.embed_model) if cfg.table_doc.layout == "budget" else None
+            docs = TableDocBuilder(catalog, counter).build_all(cfg.table_doc)
+        self.docs = docs
         self.encoder = encoder
         self.llm = llm
         self.retriever = self._make_retriever()

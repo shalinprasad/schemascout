@@ -14,7 +14,7 @@ import typer
 
 from schemascout.eval.runner import evaluate_retrieval, summarize
 from schemascout.utils.config import Config
-from schemascout.utils.tracer import Tracer, run_metadata
+from schemascout.utils.tracer import Tracer, completed_run, run_metadata
 from schemascout.workspace import (
     check_gold_in_index,
     load_catalog,
@@ -43,8 +43,13 @@ def main(
     allow_untuned: bool = typer.Option(
         False, help="Run without tuned.yaml on purpose (config defaults; recorded in metadata)"
     ),
+    doc_layout: str = typer.Option("", help="Override table_doc.layout (budget or legacy)"),
+    overwrite: bool = typer.Option(False, help="Re-run methods whose finished output exists"),
 ) -> None:
-    base = Config.load(config, **{"scope": scope, "evidence.source": evidence})
+    over = {"scope": scope, "evidence.source": evidence}
+    if doc_layout:
+        over["table_doc.layout"] = doc_layout
+    base = Config.load(config, **over)
     if base.dataset == "bird_train_pooled":
         raise typer.BadParameter("BIRD train is for tuning only; report on dev")
     tuned_path = base.resolve(tuned) if Path(base.resolve(tuned)).exists() else None
@@ -63,6 +68,7 @@ def main(
     suffix = (
         ("__per_db" if scope == "per_db" else "")
         + ("__retrieved_evidence" if evidence == "retrieved" else "")
+        + (f"__{doc_layout}_docs" if doc_layout == "legacy" else "")
         + (f"__{tag}" if tag else "")
     )
 
@@ -71,19 +77,22 @@ def main(
             config,
             tuned_path,
             f"configs/ablations/{method}.yaml",
-            **{"scope": scope, "evidence.source": evidence},
+            **over,
         )
+        out = (
+            cfg.resolve(cfg.paths.results_dir)
+            / "runs"
+            / f"retrieval__{cfg.dataset}{suffix}__{method}.jsonl"
+        )
+        if not overwrite and completed_run(out, cfg, len(examples) * len(cfg.eval.ks)):
+            typer.echo(f"{cfg.dataset}{suffix} {method:16s} done already -> {out.name} (skipped)")
+            continue
         if cfg.retriever == "crush" and llm is None:
             llm = make_llm(cfg)
         catalog = load_catalog(cfg)
         pipe = make_pipeline(cfg, catalog, encoder, llm)
         rows = evaluate_retrieval(pipe, examples, lambda e: ev_cache[e.qid], cfg.eval.ks)
         summary = summarize(rows)
-        out = (
-            cfg.resolve(cfg.paths.results_dir)
-            / "runs"
-            / f"retrieval__{cfg.dataset}{suffix}__{method}.jsonl"
-        )
         meta = run_metadata(
             cfg,
             kind="retrieval",

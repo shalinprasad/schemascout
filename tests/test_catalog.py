@@ -68,12 +68,15 @@ def test_ddl_comment_does_not_swallow_comma(tiny_catalog: SchemaCatalog) -> None
 
 def test_table_doc_builder_caps_neighbours(tiny_catalog: SchemaCatalog) -> None:
     b = TableDocBuilder(tiny_catalog)
-    doc = b.build("erp.cust_mst", TableDocOpts())
+    doc = b.build("erp.cust_mst", TableDocOpts(layout="legacy"))
     assert "cust mst" in doc and "Account open date" in doc and "e.g." in doc
     assert "related tables: cust_tier" in doc  # outgoing first
-    capped = b.build("erp.cust_mst", TableDocOpts(max_neighbors=1))
+    capped = b.build("erp.cust_mst", TableDocOpts(max_neighbors=1, layout="legacy"))
     assert capped.splitlines()[-1] == "related tables: cust_tier"
-    bare = b.build("erp.cust_mst", TableDocOpts(descriptions=False, samples=0, fk_neighbors=False))
+    bare = b.build(
+        "erp.cust_mst",
+        TableDocOpts(descriptions=False, samples=0, fk_neighbors=False, layout="legacy"),
+    )
     assert "Account open date" not in bare and "e.g." not in bare and "related" not in bare
 
 

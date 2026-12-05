@@ -2,3 +2,4 @@
 dataset: spider_union
 # JAR's published objective weights for Spider (ilp.py).
 jar: {weights: [2, 8, 1, 10, 1]}
+eval: {ks: [3, 5, 10, 20]}

@@ -12,6 +12,7 @@ import typer
 
 from schemascout.eval.e2e import gold_results, run_agent, save_run
 from schemascout.utils.config import Config
+from schemascout.utils.tracer import completed_run
 from schemascout.workspace import load_catalog, load_examples, make_agent, make_encoder
 
 # E5: full vs B3 (same calls budget, B3 regenerates with its tables); E3: frozen vs
@@ -26,6 +27,7 @@ def main(
     sample_seed: int = typer.Option(42, help="Which saved dev e2e sample (42, 43, 44)"),
     limit: int = typer.Option(0, help="Only the first N questions (pilot)"),
     tag: str = typer.Option("", help="Suffix for output file names"),
+    overwrite: bool = typer.Option(False, help="Re-run runs whose finished output exists"),
 ) -> None:
     base = Config.load(config, seed=sample_seed)
     tuned_path = base.resolve(tuned) if Path(base.resolve(tuned)).exists() else None
@@ -47,10 +49,13 @@ def main(
         cfg = Config.load(
             config, tuned_path, f"configs/ablations/{ablation}.yaml", **{"agent.mode": mode}
         )
-        agent = make_agent(cfg, ablation, encoder)
         seed_part = "" if sample_seed == 42 else f"__s{sample_seed}"
         name = f"e2e__{cfg.dataset}__{method}__{mode}{seed_part}{'__' + tag if tag else ''}.jsonl"
         out = cfg.resolve(cfg.paths.results_dir) / "runs" / name
+        if not overwrite and completed_run(out, cfg, len(examples)):
+            typer.echo(f"== {run}: done already -> {name} (skipped)")
+            continue
+        agent = make_agent(cfg, ablation, encoder)
         prefix = f"[{run}] "
         trajs, summary = run_agent(
             agent, examples, gold, mode, lambda s, p=prefix: typer.echo(p + s)

@@ -25,7 +25,8 @@ data-train:
 	cd data/bird_train && curl -L -o train.zip https://bird-bench.oss-cn-beijing.aliyuncs.com/train.zip \
 		&& unzip -q -o train.zip && rm train.zip \
 		&& if [ -d train ]; then mv train/* . && rmdir train; fi \
-		&& unzip -q -o train_databases.zip && rm -rf __MACOSX train_databases.zip
+		&& unzip -q -o train_databases.zip && rm -rf __MACOSX train_databases.zip \
+		&& touch .done  # marker: download and unzip finished
 
 ## Download Spider 1.0 (166 DBs, for SpiderUnion) into data/spider. Needs `gdown`.
 ## Google Drive id of the official spider_data.zip (yale-lily.github.io/spider).
@@ -108,9 +109,9 @@ lint:
 freeze:
 	$(BIN)/pip freeze --exclude-editable > requirements.txt
 
-## bird_pooled: BIRD dev questions over all 80 BIRD databases (needs data + data-train).
-## B1-B3 and the evidence variants use no tuned weights, so --allow-untuned is deliberate.
+## bird_pooled: BIRD dev questions over all 80 BIRD databases (needs data, data-train
+## and configs/tuned.yaml). Step 3 methods; scripts/course_run.sh runs the full order.
 bird-pooled:
 	$(MAKE) index CONFIG=configs/bird_pooled.yaml
-	$(PY) scripts/run_retrieval.py --config configs/bird_pooled.yaml --allow-untuned \
-		--methods bm25,dense,b3,concat_evidence,b3_evidence
+	$(PY) scripts/run_retrieval.py --config configs/bird_pooled.yaml \
+		--methods bm25,dense,b3,concat_evidence,b3_evidence,b4,state_aware

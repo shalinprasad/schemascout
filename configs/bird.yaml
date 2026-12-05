@@ -1,2 +1,3 @@
 # Pooled BIRD dev benchmark (merged over default.yaml).
 dataset: bird_dev_pooled
+eval: {ks: [3, 5, 10, 20]}

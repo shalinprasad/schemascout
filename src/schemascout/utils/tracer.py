@@ -42,6 +42,23 @@ def run_metadata(cfg: Config, **extra: Any) -> dict[str, Any]:
     }
 
 
+def completed_run(path: str | Path, cfg: Config, n_rows: int) -> bool:
+    """True if `path` already holds a finished run of this exact config: its meta has
+    the same config hash and the .jsonl has all `n_rows` rows. Runs from other configs
+    (e.g. an earlier encoder) or cut short are not "done" and are run again."""
+    path = Path(path)
+    meta_path = path.with_suffix(".meta.json")
+    if not (path.exists() and meta_path.exists()):
+        return False
+    try:
+        meta = json.loads(meta_path.read_text())
+    except json.JSONDecodeError:
+        return False
+    with path.open() as fh:
+        rows = sum(1 for line in fh if line.strip())
+    return meta.get("config_hash") == cfg.hash() and rows == n_rows
+
+
 class Tracer:
     """Writes `<run>.jsonl` (one record per question) and `<run>.meta.json`."""
 

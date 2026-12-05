@@ -169,7 +169,7 @@ def test_nearest_evidence_and_provider(fake_encoder) -> None:
 
 @pytest.fixture
 def docs(tiny_catalog):
-    return TableDocBuilder(tiny_catalog).build_all(TableDocOpts())
+    return TableDocBuilder(tiny_catalog).build_all(TableDocOpts(layout="legacy"))
 
 
 def test_per_db_scope_filters_tables(tiny_catalog, fake_encoder, tmp_path) -> None:

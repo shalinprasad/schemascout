@@ -72,6 +72,8 @@ def test_run_retrieval_requires_tuned_weights(tmp_path) -> None:
             evidence="gold",
             tag="",
             allow_untuned=False,
+            doc_layout="",
+            overwrite=False,
         )
 
 
@@ -155,3 +157,76 @@ def test_gold_check_fails_loudly(tiny_catalog) -> None:
     )
     with pytest.raises(ValueError, match="not in the index"):
         check_gold_in_index([ex], tiny_catalog)
+
+
+# ---- budget document layout (truncation fix) ---------------------------------------
+
+
+def _words(text: str) -> int:
+    """Fake token counter: whitespace words + 2 special tokens."""
+    return len(text.split()) + 2
+
+
+def test_budget_layout_order_and_all_names(tiny_catalog) -> None:
+    from schemascout.catalog.table_doc import TableDocBuilder
+    from schemascout.utils.config import TableDocOpts
+
+    doc = TableDocBuilder(tiny_catalog, _words).build("erp.cust_mst", TableDocOpts())
+    lines = doc.splitlines()
+    assert lines[0] == "table cust_mst (cust mst)"
+    assert lines[1].startswith("related tables: cust_tier")  # FK neighbours second
+    assert lines[2].startswith("columns: ") and "open_dt (open dt)" in lines[2]
+    for c in tiny_catalog.get("erp.cust_mst").columns:
+        assert c.name in lines[2]  # every column name before any description
+    assert any("Account open date" in x for x in lines[3:])  # enrichment after the names
+
+
+def test_budget_layout_drops_split_names_when_over_budget(tiny_catalog) -> None:
+    from schemascout.catalog.table_doc import TableDocBuilder
+    from schemascout.utils.config import TableDocOpts
+
+    doc = TableDocBuilder(tiny_catalog, _words).build("erp.cust_mst", TableDocOpts(max_tokens=8))
+    names = doc.splitlines()[2]
+    assert "(open dt)" not in names and "open_dt" in names  # one form per name
+
+    b = TableDocBuilder(tiny_catalog, _words)
+    b.build("erp.cust_mst", TableDocOpts(max_tokens=3))
+    assert "erp.cust_mst" in b.names_over_limit  # names alone do not fit: recorded
+
+
+def test_budget_layout_needs_a_counter(tiny_catalog) -> None:
+    from schemascout.catalog.table_doc import TableDocBuilder
+    from schemascout.utils.config import TableDocOpts
+
+    with pytest.raises(ValueError, match="count_tokens"):
+        TableDocBuilder(tiny_catalog).build("erp.cust_mst", TableDocOpts())
+
+
+def test_doc_length_stats() -> None:
+    from schemascout.catalog.table_doc import doc_length_stats
+
+    s = doc_length_stats({"a.x": "one two", "a.y": "w " * 20}, _words, limit=10)
+    assert (s["n_over_limit"], s["max_tokens"], s["over_limit"][0]["table"]) == (1, 22, "a.y")
+
+
+def test_legacy_layout_keeps_old_index_hash() -> None:
+    cfg = Config.load(
+        ROOT / "configs/bird.yaml",
+        **{"table_doc.layout": "legacy", "embed_model": "BAAI/bge-small-en-v1.5"},
+    )
+    assert cfg.index_hash() == "3d75034ddad4"  # the existing bge-small BIRD dev index
+    assert Config.load(ROOT / "configs/erp.yaml").table_doc.layout == "legacy"
+
+
+def test_completed_run_checks_hash_and_rows(tmp_path) -> None:
+    import json
+
+    from schemascout.utils.tracer import completed_run
+
+    cfg = Config.load()
+    out = tmp_path / "r.jsonl"
+    out.write_text('{"a": 1}\n{"a": 2}\n')
+    out.with_suffix(".meta.json").write_text(json.dumps({"config_hash": cfg.hash()}))
+    assert completed_run(out, cfg, 2)
+    assert not completed_run(out, cfg, 3)  # cut short
+    assert not completed_run(out, Config.load(seed=7), 2)  # other config

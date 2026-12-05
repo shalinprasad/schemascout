@@ -7,3 +7,4 @@ embed_query_prefix: ""
 llm: {model: "qwen2.5-coder:3b"}
 eval: {ks: [5, 10], e2e_sample: 150}
 bm25: {k1: 1.5, b: 0.75, method: lucene}  # bm25s defaults, which the saved ERP runs used
+table_doc: {layout: legacy}  # documents as the saved ERP runs used

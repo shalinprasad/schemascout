@@ -24,6 +24,11 @@ class TableDocOpts(BaseModel):
     fk_neighbors: bool = True
     # Cap on FK neighbours listed in a table document (outgoing first).
     max_neighbors: int = 8
+    # "budget": name, FK neighbours, all column names, then descriptions/samples (what
+    # the encoder's 512-token truncation cuts). "legacy": the earlier per-column layout.
+    layout: Literal["budget", "legacy"] = "budget"
+    # Encoder input limit in tokens (bge-base and bge-reranker-base: 512).
+    max_tokens: int = 512
 
 
 class FusionCfg(BaseModel):
@@ -211,7 +216,11 @@ class Config(BaseModel):
             {
                 "dataset": self.dataset,
                 "embed_model": self.embed_model,
-                "table_doc": self.table_doc.model_dump(),
+                # Legacy documents hash as before the layout option existed, so indexes
+                # built with them stay valid.
+                "table_doc": self.table_doc.model_dump(
+                    exclude={"layout", "max_tokens"} if self.table_doc.layout == "legacy" else None
+                ),
             }
         )
 

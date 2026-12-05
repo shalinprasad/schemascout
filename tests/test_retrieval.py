@@ -18,7 +18,7 @@ from schemascout.utils.config import Config, TableDocOpts
 
 @pytest.fixture
 def docs(tiny_catalog):
-    return TableDocBuilder(tiny_catalog).build_all(TableDocOpts())
+    return TableDocBuilder(tiny_catalog).build_all(TableDocOpts(layout="legacy"))
 
 
 def test_bm25_finds_obvious_table(docs) -> None:
