@@ -67,6 +67,9 @@ Whoever finishes **last** combines everything (checks, analysis, report) into
 - Cell 7 is the long run: one line per step; every finished part is saved at once in
   `schemascout_team/<job>/`. Sachin and Mauli: if it says *Waiting for person 1's gamma
   and k*, that is normal; it continues by itself when Manuj's tuning is saved.
+- Watch for boxes of `####` in the output: they say whom to message. Manuj: at
+  **TUNING SUCCESSFUL**, message Sachin and Mauli that they can run. Everyone: at
+  **FINISHED SUCCESSFULLY**, message Shalin.
 - Colab disconnected or hit a usage limit? Open the notebook and Run all again: finished
   work is skipped. Please do not edit any code.
 """),

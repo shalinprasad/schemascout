@@ -24,6 +24,12 @@ PY=".venv/bin/python -W ignore"
 JOB="${JOB:?set JOB to p1, p2, p3, p4 or merge}"
 TEAM="${TEAM:?set TEAM to the shared drive folder}"
 step() { echo; echo "===== [$JOB] $* ($(date '+%H:%M:%S'))"; }
+# A message for the person at this machine: what to tell whom (easy to spot in the log).
+say() {
+  echo; echo "################################################################################"
+  for line in "$@"; do echo "##  $line"; done
+  echo "################################################################################"; echo
+}
 M="bm25,dense,b3,concat_evidence,b3_evidence,b4,state_aware"   # step 3 on BIRD
 E4="state_aware_fk,state_aware_join,full,full_rerank"
 BASE="--tuned configs/tuned_base.yaml"
@@ -79,6 +85,8 @@ merge() {
   cp "$z" "$TEAM/schemascout_results.zip"
   echo "merged by $JOB at $(date)" > "$TEAM/MERGED"
   echo "ALL RESULTS: $TEAM/schemascout_results.zip"
+  say "ALL FOUR JOBS ARE MERGED. Please message Shalin:" \
+      "  'Everything is done: schemascout_results.zip is in the shared drive.'"
 }
 
 # After a job: if all four are done, the job that finished last merges. Two jobs ending
@@ -107,6 +115,12 @@ p1)
   # configs/tuned.yaml is $TEAM/p1/tuned.yaml (linked by the notebook): persons 2 and 3
   # are waiting for it and start their end-to-end runs as soon as it is complete.
   echo "gamma and k are in $TEAM/p1/tuned.yaml for persons 2 and 3"
+  say "TUNING SUCCESSFUL: gamma and k are saved in the shared drive." \
+      "Manuj, please message Sachin and Mauli now:" \
+      "  'Tuning is done. Sachin (p2) and Mauli (p3) can run now:" \
+      "   open the notebook, T4 GPU, choose your job in cell 1, Run all.'" \
+      "(If they already started, their runs continue by themselves.)" \
+      "Keep this tab open: your end-to-end run (seed 42) continues now."
   step "End-to-end, seed 42"
   $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed 42
   ;;
@@ -155,5 +169,13 @@ merge)
 esac
 touch "$TEAM/$JOB/DONE"
 step "Finished $JOB (marked $TEAM/$JOB/DONE)"
+left="$(for p in p1 p2 p3 p4; do [ -f "$TEAM/$p/DONE" ] || printf '%s ' "$p"; done)"
+case "$JOB" in
+  p1) tell="Manuj, please message Shalin: 'p1 is done.'" ;;
+  p2) tell="Sachin, please message Shalin: 'p2 is done.'" ;;
+  p3) tell="Mauli, please message Shalin: 'p3 is done.'" ;;
+  *) tell="(Shalin's own job)" ;;
+esac
+say "$JOB FINISHED SUCCESSFULLY. $tell" "Still to finish: ${left:-none, so this machine merges everything now}"
 merge_if_last
 step "Done"
