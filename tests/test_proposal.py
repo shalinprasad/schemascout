@@ -104,7 +104,11 @@ def test_spider_loader_and_union_catalog(tmp_path) -> None:
         )
     )
     union = tmp_path / "spider_UNION.txt"
-    union.write_text("pets.owner.owner_id\npets.pet.pet_id\nmusic.song.title\n")
+    # "home town": a column name with a space (as in CRUSH4SQL's real list) must not
+    # be read as a database named "town".
+    union.write_text(
+        "pets.owner.owner_id\npets.owner.home town\npets.pet.pet_id\nmusic.song.title\n"
+    )
     cat = SchemaCatalog.from_spider_union(tmp_path, union)
     assert cat.ids() == ["music.song", "pets.owner", "pets.pet"]  # "unused" not in the union
     assert cat.fk_edges() == [("pets.owner", "pets.pet")]

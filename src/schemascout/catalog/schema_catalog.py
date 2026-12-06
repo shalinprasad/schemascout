@@ -172,9 +172,11 @@ class SchemaCatalog:
         Spider's `tables.json`.
         """
         spider_dir = Path(spider_dir)
-        dbs = sorted(
-            {line.split(".", 1)[0] for line in Path(union_list).read_text().split() if line}
-        )
+        # One entry per line, not per word: some column names contain spaces
+        # ("perpetrator.people.home town"), and splitting on whitespace would turn
+        # "town" into a database name.
+        lines = Path(union_list).read_text().splitlines()
+        dbs = sorted({line.split(".", 1)[0] for line in lines if line.strip()})
         meta = {d["db_id"]: d for d in json.loads((spider_dir / "tables.json").read_text())}
         cat = cls()
         for db_id in dbs:
