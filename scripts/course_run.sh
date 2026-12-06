@@ -5,10 +5,21 @@
 # the run, so nothing later runs on bad inputs. Every finished step is skipped on a
 # re-run: indexes with index_meta.json, runs whose output has the same config hash
 # and all rows, tuning whose results/tuning file exists.
+#
+# Two machines can share the work through the same Drive folder (PART=A on one, PART=B
+# on the other; default all runs everything here). Each run writes its own file, so the
+# parts never write the same output:
+#   A: data, indexes, tuning, step 3, step 4, legacy docs, E4, end-to-end seed 42
+#   B: waits for A's tuning, then B5 CRUSH4SQL, B6 JAR, end-to-end seeds 43 and 44
+#   report: the analysis step, once A and B are both done
 set -euo pipefail
 PY=".venv/bin/python -W ignore"
+PART="${PART:-all}"
+case "$PART" in all|A|B|report) ;; *) echo "PART must be all, A, B or report"; exit 1 ;; esac
 step() { echo; echo "===== $* ($(date '+%H:%M:%S'))"; }
+part() { [ "$PART" = all ] || [[ " $* " == *" $PART "* ]]; }  # does this machine run it?
 
+if part A B; then
 step "0. Data and model"
 if [ "$(ls data/bird/dev_databases 2>/dev/null | wc -l)" -ne 11 ]; then make data; fi
 if [ ! -f data/bird_train/.done ]; then
@@ -21,6 +32,9 @@ echo "dev DBs $(ls data/bird/dev_databases | wc -l), train DBs $(ls data/bird_tr
 models="$(ollama list)"  # (not piped into grep -q: pipefail would misfire)
 [[ "$models" == *"qwen2.5:7b-instruct"* ]] || { echo "Qwen2.5-7B is not in Ollama"; exit 1; }
 $PY scripts/make_splits.py
+fi
+
+if part A; then
 
 step "1. Indexes (bird, bird_train, spider_union, bird_pooled; legacy docs for bird + bird_pooled)"
 $PY scripts/build_index.py --config configs/bird.yaml
@@ -35,6 +49,17 @@ step "2. Tuning on BIRD train (beta, lambda, hops, rerank; then gamma, k)"
 [ -f results/tuning/bird_train_tune.json ] || $PY scripts/tune.py --config configs/bird_train.yaml
 [ -f results/tuning/bird_train_tune_e2e.json ] || $PY scripts/tune_e2e.py --config configs/bird_train.yaml
 $PY scripts/course_checks.py tuned
+fi
+
+if [ "$PART" = B ]; then
+  step "2. Waiting for machine A's tuning (gamma, k)"
+  # Drive can show this machine an older tuned.yaml for a while: wait for the check too.
+  until [ -f results/tuning/bird_train_tune_e2e.json ] \
+    && $PY scripts/course_checks.py tuned > /dev/null 2>&1; do sleep 60; done
+  $PY scripts/course_checks.py tuned
+fi
+
+if part A; then
 
 step "3. Retrieval with tuned.yaml (bird, bird_pooled, spider_union)"
 M="bm25,dense,b3,concat_evidence,b3_evidence,b4,state_aware"
@@ -59,6 +84,9 @@ $PY scripts/run_retrieval.py --config configs/spider_union.yaml --methods "$E4"
 step "5b. End-to-end, seed 42"
 $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed 42
 
+fi
+
+if part B; then
 step "5c. B5 CRUSH4SQL and B6 JAR"
 $PY scripts/run_retrieval.py --config configs/bird.yaml --methods b5_crush
 $PY scripts/run_retrieval.py --config configs/spider_union.yaml --methods b5_crush
@@ -69,8 +97,12 @@ step "5d. End-to-end, seeds 43 and 44"
 $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed 43
 $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed 44
 
+fi
+
+if part report; then
 step "Analysis: missing FKs, error analysis, report"
 $PY scripts/fk_stats.py
 $PY scripts/error_analysis.py
 $PY scripts/make_report.py
-step "Done"
+fi
+step "Done ($PART)"
