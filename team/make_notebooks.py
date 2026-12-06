@@ -3,8 +3,9 @@
 Run from the repo root after committing: python team/make_notebooks.py
 - notebooks/team_colab.ipynb: the template in git (no code inside, placeholders);
 - data/team_send/schemascout_team.ipynb: the notebook to upload to Colab and share. It
-  carries a git bundle of HEAD (base64) and the BIRD-train tuned weights, so the people
-  running it need no files and no shared folder: each picks a job and presses Run all.
+  carries a git bundle of HEAD (base64) and the BIRD-train tuned weights. Every job saves
+  into the shared drive "schemascout_team"; the jobs wait for each other through it and
+  the last one to finish merges (scripts/team_run.sh).
 """
 
 import base64
@@ -37,33 +38,41 @@ def md(src: str) -> dict:
 def notebook(commit: str, bundle_b64: str) -> dict:
     cells = [
         md("""
-# SchemaScout — team run (choose your job, then Run all)
+# SchemaScout team run: read this first
 
-| Job | Who | Runtime | What it runs |
-|---|---|---|---|
-| `p1` | Person 1 | **T4 GPU** | tune γ and k on BIRD train, then end-to-end seed 42 |
-| `p2` | Person 2 | **T4 GPU** | BIRD + pooled retrieval, legacy docs; round 2: end-to-end seed 43 |
-| `p3` | Person 3 | **T4 GPU** | Spider retrieval, E4, B5 CRUSH4SQL; round 2: end-to-end seed 44 |
-| `p4` | Shalin | CPU is enough | B6 JAR |
-| `merge` | Shalin, at the end | CPU | collects everyone's zips, checks, report |
+Everyone presses **Run all** once. Results save themselves in the shared drive
+**schemascout_team**; nothing to download or send. The jobs pass the baton through it:
 
-**How to run**
-1. `Runtime → Change runtime type → T4 GPU` (p4 and merge: CPU is fine).
-2. In cell 1 pick **your job** from the list. Leave γ and k alone.
-3. `Runtime → Run all`. Allow access to **your own** Google Drive when asked (your
-   results are kept there, in `My Drive/schemascout_<job>/`, so a disconnect loses
-   nothing: just Run all again).
-4. It stops by itself if a check fails: send Shalin a screenshot.
-5. At the end your browser downloads `schemascout_<job>_results.zip`: send it to Shalin.
+| Person | Job | Start | What it runs (T4 GPU; p4 CPU) | Time |
+|---|---|---|---|---|
+| **Manuj Jain** | `p1` | today | tune γ, k on BIRD train (~2 h); end-to-end seed 42 | 3.5–6 h |
+| **Sachin Mallick** | `p2` | anytime | BIRD retrieval, legacy; waits for γ, k; e2e s43 | 3–5 h |
+| **Mauli Patel** | `p3` | anytime | Spider, E4, B5 CRUSH4SQL; waits for γ, k; e2e s44 | 3–5 h |
+| **Shalin** | `p4` | today | B6 JAR | 2–6 h |
 
-**p2 and p3, round 2:** when person 1 is done, Shalin writes γ and k into cell 1. Reload
-the notebook and Run all again: your finished runs are skipped and the end-to-end run starts.
+Whoever finishes **last** combines everything (checks, analysis, report) into
+`schemascout_team/schemascout_results.zip`. Nobody has to do it by hand.
+
+**What you do**
+1. `Runtime → Change runtime type → T4 GPU` → Save (Shalin, p4: CPU).
+2. Cell 1: set **JOB** to your job. Everyone shares this notebook, so check JOB shows
+   **your** job right before you start.
+3. `Runtime → Run all`. Allow access to Google Drive when asked.
+4. Keep the tab open until the last cell prints **ALL DONE**.
+
+**How it runs**
+- Cells 1–4 set up by themselves (~15 min): code, Python packages, the Qwen 7B model.
+- Cell 5 is a safety check. If it says **PREFLIGHT FAILED**, nothing else runs: send
+  Shalin a screenshot.
+- Cell 7 is the long run: one line per step; every finished part is saved at once in
+  `schemascout_team/<job>/`. Sachin and Mauli: if it says *Waiting for person 1's gamma
+  and k*, that is normal; it continues by itself when Manuj's tuning is saved.
+- Colab disconnected or hit a usage limit? Open the notebook and Run all again: finished
+  work is skipped. Please do not edit any code.
 """),
         code("""
-# 1. Your job (pick from the list). GAMMA and K: only Shalin fills them, from person 1.
+# 1. Your job: pick it from the list
 JOB = 'p1'  #@param ['p1', 'p2', 'p3', 'p4', 'merge']
-GAMMA = ''  #@param {type:'string'}
-K = ''  #@param {type:'string'}
 import os
 import subprocess
 
@@ -71,13 +80,15 @@ assert JOB in ('p1', 'p2', 'p3', 'p4', 'merge'), JOB
 from google.colab import drive
 
 drive.mount('/content/drive')
+TEAM = '/content/drive/Shareddrives/schemascout_team'     # the shared drive
+if not os.path.isdir(TEAM):
+    raise SystemExit('Shared drive schemascout_team not found: ask Shalin to add you, '
+                     'then Runtime -> Disconnect and delete runtime, and Run all again')
 REPO = '/content/schemascout'
 LOCAL = '/content/local'                                  # SQLite data: Colab disk
-WORK = f'/content/drive/MyDrive/schemascout_{JOB}'        # your results: your Drive
-if JOB == 'merge':
-    WORK = '/content/drive/MyDrive/schemascout_runs'      # Shalin's main folder
+WORK = f'{TEAM}/{JOB}'                                    # this job's results
 os.makedirs(WORK, exist_ok=True)
-os.environ.update(JOB=JOB, WORK=WORK, MPLBACKEND='Agg', TEAM='/content/team')
+os.environ.update(JOB=JOB, WORK=WORK, TEAM=TEAM, MPLBACKEND='Agg')
 print('job', JOB, '-> results in', WORK)
 """),
         code(f"""
@@ -105,10 +116,7 @@ def link(rel, target):
     os.symlink(target, path)
 
 
-if JOB == 'merge':
-    for rel in ['results/runs', 'results/tuning', 'results/error_analysis', '.cache', 'indexes']:
-        link(rel, f'{{WORK}}/{{rel}}')
-else:
+if JOB != 'merge':          # the merge works on this machine's disk
     link('results/runs', f'{{WORK}}/runs')
     link('results/tuning', f'{{WORK}}/tuning')
     link('.cache', f'{{WORK}}/cache')          # LLM answers, kept across disconnects
@@ -122,14 +130,10 @@ open(f'{{REPO}}/configs/tuned_base.yaml', 'w').write(TUNED_BASE)
 tuned = f'{{REPO}}/configs/tuned.yaml'
 if os.path.islink(tuned) or os.path.exists(tuned):
     os.remove(tuned)
-if JOB == 'p1':       # tune_e2e.py adds gamma and k; kept on your Drive
+if JOB == 'p1':       # tune_e2e.py adds gamma and k here; p2 and p3 wait for them
     if not os.path.exists(f'{{WORK}}/tuned.yaml'):
         open(f'{{WORK}}/tuned.yaml', 'w').write(TUNED_BASE)
     os.symlink(f'{{WORK}}/tuned.yaml', tuned)
-elif JOB in ('p2', 'p3') and GAMMA.strip() and K.strip():
-    open(tuned, 'w').write(TUNED_BASE.replace(
-        'fusion:\\n', f'fusion:\\n  gamma: {{float(GAMMA)}}\\n') + f'k: {{int(K)}}\\n')
-    print('round 2: gamma', GAMMA, 'k', K)
 %cd {{REPO}}
 !git ls-files -z results/runs results/tuning | xargs -0 -r git update-index --skip-worktree
 !git log --oneline -1 && git status --short --untracked-files=no | head -3
@@ -209,53 +213,22 @@ if problems:
 print('PREFLIGHT OK')
 """),
         code("""
-# 6. Merge only (Shalin): unzip everyone's results from My Drive/schemascout_runs/team_zips/
-if JOB == 'merge':
-    for p in ['p1', 'p2', 'p3', 'p4']:
-        z = f'{WORK}/team_zips/schemascout_{p}_results.zip'
-        if not os.path.exists(z):
-            raise SystemExit(f'missing {z}: put the four zips in schemascout_runs/team_zips/')
-        !rm -rf /content/team/{p} && mkdir -p /content/team/{p}
-        !unzip -q "{z}" -d /content/team/{p}
-    !ls /content/team/*
-"""),
-        code("""
-# 7. Your job (scripts/team_run.sh): long, keep this tab open. Stops at the first error;
-#    Run all again skips everything already finished. Log: <your results folder>/run.log
+# 6. Your job (scripts/team_run.sh): long, keep this tab open. Stops at the first error;
+#    Run all again skips everything already finished. Log: schemascout_team/<job>/run.log
 %cd {REPO}
 LOG = f'{WORK}/run.log'
 !bash -c 'set -o pipefail; bash scripts/team_run.sh 2>&1 | tee -a "{LOG}"; echo $? > /tmp/rc'
 rc = open('/tmp/rc').read().strip()
 if rc != '0':
-    raise SystemExit(f'the job stopped with an error (exit {rc}): send Shalin the last lines')
+    raise SystemExit(f'the job stopped with an error (exit {rc}): send Shalin a screenshot')
 """),
         code("""
-# 8. Your results zip (also kept in your Drive): send it to Shalin
-import zipfile
-
-from google.colab import files
-
-if JOB == 'merge':
-    out = f'{WORK}/schemascout_results.zip'
-    parts = ['results/runs', 'results/tuning', 'results/error_analysis',
-             'results/fk_stats.json', 'results/summary.csv', 'results/figures',
-             'docs/results.md', 'configs/tuned.yaml']
-    root = REPO
-else:
-    out = f'/content/schemascout_{JOB}_results.zip'
-    parts = ['runs', 'tuning', 'tuned.yaml', 'run.log']
-    root = WORK
-with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
-    for part in parts:
-        base = os.path.join(root, part)
-        paths = [base] if os.path.isfile(base) else [
-            os.path.join(d, f) for d, _, fs in os.walk(base, followlinks=True) for f in fs]
-        for path in paths:
-            zf.write(path, os.path.relpath(path, root))
-print(out, os.path.getsize(out) // 1024, 'KB')
-if JOB != 'merge':
-    shutil.copy(out, WORK)
-files.download(out)
+# 7. Where things are
+for p in ['p1', 'p2', 'p3', 'p4']:
+    print(p, 'finished' if os.path.exists(f'{TEAM}/{p}/DONE') else 'not finished yet')
+if os.path.exists(f'{TEAM}/schemascout_results.zip'):
+    print('All results merged:', 'schemascout_team/schemascout_results.zip')
+print('ALL DONE: your part is saved in schemascout_team/' + JOB + '. You can close this tab.')
 """),
     ]
     return {"cells": cells,
