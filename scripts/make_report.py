@@ -521,6 +521,7 @@ def main(
 
     rep.write_csv(csv_rows)
     out_path = cfg.resolve(out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(md) + "\n")
     typer.echo(f"wrote {out_path} and {results / 'summary.csv'}")
 

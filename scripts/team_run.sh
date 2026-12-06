@@ -33,6 +33,16 @@ say() {
 M="bm25,dense,b3,concat_evidence,b3_evidence,b4,state_aware"   # step 3 on BIRD
 E4="state_aware_fk,state_aware_join,full,full_rerank"
 BASE="--tuned configs/tuned_base.yaml"
+# Folders this job writes to (the notebook links most of them; create any missing one).
+mkdir -p "$TEAM/$JOB" results/runs results/tuning results/error_analysis docs data
+# p1-p4 must save into the shared drive (the notebook links results/ there): stop at once
+# rather than run for hours and leave the results on a Colab disk that gets erased.
+if [ "$JOB" != merge ]; then
+  for rel in runs tuning; do
+    [ "$(cd "results/$rel" && pwd -P)" = "$(cd "$TEAM/$JOB/$rel" 2>/dev/null && pwd -P)" ] \
+      || { echo "STOPPED: results/$rel is not linked to $TEAM/$JOB/$rel (run the notebook cells in order)"; exit 1; }
+  done
+fi
 
 bird_dev() { if [ "$(ls data/bird/dev_databases 2>/dev/null | wc -l)" -ne 11 ]; then make data; fi; }
 bird_train() {
@@ -57,12 +67,17 @@ e2e_after_p1() {
 
 merge() {
   step "Merge: every person's runs (works on this machine's disk, results go to $TEAM)"
+  # Everything the merge reads must be there; say exactly what is missing.
+  need=("$TEAM/p1/tuned.yaml" "$TEAM/base/bird_train_tune.json")
+  for p in p1 p2 p3 p4; do need+=("$TEAM/$p/DONE" "$TEAM/$p/runs"); done
+  for f in "${need[@]}"; do [ -e "$f" ] || { echo "MERGE STOPPED: missing $f"; exit 1; }; done
+  ls "$TEAM/p1/tuning/"*.json > /dev/null 2>&1 || { echo "MERGE STOPPED: no files in $TEAM/p1/tuning"; exit 1; }
   # Each run file comes from exactly one person; the same name twice means a mix-up.
   dup="$(cd "$TEAM" && ls p1/runs p2/runs p3/runs p4/runs | grep -E '\.jsonl$' | sort | uniq -d)"
   [ -z "$dup" ] || { echo "run files from two people: $dup"; exit 1; }
   for rel in runs tuning error_analysis; do rm -rf "results/$rel"; mkdir -p "results/$rel"; done
   for p in p1 p2 p3 p4; do
-    cp "$TEAM/$p/runs/"* results/runs/
+    cp "$TEAM/$p/runs/"* results/runs/ 2>/dev/null || true   # a job may have none
     echo "$p: $(ls "$TEAM/$p/runs" | grep -c '\.jsonl$') run files"
   done
   rm -f configs/tuned.yaml && cp "$TEAM/p1/tuned.yaml" configs/tuned.yaml

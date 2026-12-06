@@ -45,6 +45,7 @@ def main(configs: str = typer.Option("configs/bird.yaml,configs/spider_union.yam
         shown = {k: v for k, v in out[cfg.dataset].items() if k != "examples"}
         typer.echo(f"{cfg.dataset}: {json.dumps(shown)}")
     path = Config.load().resolve("results") / "fk_stats.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=1))
     typer.echo(f"-> {path}")
 
