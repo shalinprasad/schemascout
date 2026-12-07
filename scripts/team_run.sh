@@ -220,7 +220,10 @@ all)
   E2E() { $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed "$1"; }
   lane_bird() { R bird "$M"; R bird "$M" --doc-layout legacy
                 R bird_pooled "$M"; R bird_pooled "$M" --doc-layout legacy; }
+  # Retrieved evidence (BIRD train top-1) instead of BIRD's hand-written one (Milestone 1).
+  EVR="concat_evidence,state_aware,full,full_rerank"
   lane_spider() { R spider_union bm25,dense,b3,b4,state_aware; R bird "$E4"; R spider_union "$E4"
+                  R bird "$EVR" --evidence retrieved
                   R bird b6_jar; R spider_union b6_jar; }
   lane_llm1() { E2E 43; R bird b5_crush; }
   lane_llm2() { E2E 44; R spider_union b5_crush; }
