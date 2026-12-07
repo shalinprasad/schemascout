@@ -10,7 +10,7 @@ from schemascout.eval import (
 )
 from schemascout.eval.runner import evaluate_retrieval, summarize
 from schemascout.eval.splits import make_splits
-from schemascout.models import Example
+from schemascout.models import Example, State
 from schemascout.retrieval import RetrievalPipeline
 from schemascout.utils.config import Config
 
@@ -115,3 +115,32 @@ def test_reporter(tmp_path) -> None:
     assert md.splitlines()[2] == "| bm25 | 50.0 |"
     fig = rep.bar_plot(["1", "2"], {"a": [0.5, 0.6]}, "t", "y", "f.png")
     assert fig.exists()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"retriever": "state_aware", "structure.fk_lambda": 0.3, "structure.join_path": True},
+        {"retriever": "append_tables", "append.n": 1},
+    ],
+)
+def test_rank_once_matches_rank_per_k(tiny_catalog, fake_encoder, tmp_path, overrides) -> None:
+    """Ranking each question once and reusing it for every k gives the same rows as
+    ranking again per k (the old loop), FK rescoring and join paths included."""
+    exs = [
+        Example(qid="q1", source="erp", db_id="erp", question="customer sales rep",
+                gold_sql="", gold_tables=["erp.cust_mst", "erp.sls_rep"], n_gold=2),
+        Example(qid="q2", source="erp", db_id="erp", question="vendor names",
+                gold_sql="", gold_tables=["erp.vend_mst"], n_gold=1),
+    ]
+    cfg = Config.load(None, **{"paths.index_dir": str(tmp_path), "m": 5, **overrides})
+    pipe = RetrievalPipeline(cfg, tiny_catalog, fake_encoder)
+    ks = [1, 3, 5]
+    rows = evaluate_retrieval(pipe, exs, lambda e: "", ks)
+    for row in rows:
+        ex = next(e for e in exs if e.qid == row["qid"])
+        out = pipe.run(State(question=ex.question, evidence=""), k=row["k"])
+        ranking = [s.table_id for s in out.ranking]
+        m = RetrievalMetrics.per_question(ex.gold_tables, ranking, out.tables_sent)
+        assert {key: row[key] for key in m} == m
+        assert row["ranking"] == [s.table_id for s in out.ranking][: max(ks) * 2]

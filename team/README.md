@@ -12,14 +12,21 @@ Make the notebook: `python team/make_notebooks.py` after committing; it writes
 
 ## Who runs what
 
-| Person | Job | Runtime | Start | What it runs |
-|---|---|---|---|---|
-| Manuj Jain | `p1` | T4 GPU | today | tune γ and k on BIRD train (~2 h), then end-to-end seed 42 |
-| Sachin Mallick | `p2` | T4 GPU | any time | step 3 retrieval on BIRD dev + bird_pooled, legacy documents; waits for γ, k; end-to-end seed 43 |
-| Mauli Patel | `p3` | T4 GPU | any time | step 3 retrieval on SpiderUnion, E4, B5 CRUSH4SQL; waits for γ, k; end-to-end seed 44 |
-| Shalin | `p4` | CPU | today | B6 JAR on BIRD dev + SpiderUnion |
+| Job | Runtime | What it runs |
+|---|---|---|
+| `p1` | T4 GPU | tune γ and k on BIRD train, then end-to-end seed 42 (done) |
+| `p2` | T4 GPU | step 3 retrieval on BIRD dev, budget + legacy documents |
+| `p3` | T4 GPU | step 3 retrieval on SpiderUnion, E4, B5 CRUSH4SQL |
+| `p4` | CPU | B6 JAR on BIRD dev + SpiderUnion |
+| `p5` | T4 GPU | part of p2: bird_pooled retrieval, budget + legacy documents |
+| `p6` | T4 GPU | part of p2: end-to-end seed 43 |
+| `p7` | T4 GPU | part of p3: end-to-end seed 44 |
 
-Rough times before any measurement: p1 3.5–6 h, p2 and p3 3–5 h, p4 2–6 h, merge ~30 min.
+p2 and p3 were split on 2026-12-07 to finish sooner: p5, p6 and p7 save their run files
+into the parent's `runs` folder and write `PART_DONE`; the parent's `DONE` is written when
+every part of the group is done (p2: p2, p5, p6; p3: p3, p7). Everyone works in their own
+copy of the notebook (File → Save a copy in Drive): Colab turns Run all off in a
+notebook several people can edit.
 
 ## How the baton passes (scripts/team_run.sh)
 

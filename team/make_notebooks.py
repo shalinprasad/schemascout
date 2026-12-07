@@ -43,43 +43,46 @@ def notebook(commit: str, bundle_b64: str) -> dict:
 Everyone presses **Run all** once. Results save themselves in the shared drive
 **schemascout_team**; nothing to download or send. The jobs pass the baton through it:
 
-| Person | Job | Start | What it runs (T4 GPU; p4 CPU) | Time |
-|---|---|---|---|---|
-| **Manuj Jain** | `p1` | today | tune γ, k on BIRD train (~2 h); end-to-end seed 42 | 3.5–6 h |
-| **Sachin Mallick** | `p2` | anytime | BIRD retrieval, legacy; waits for γ, k; e2e s43 | 3–5 h |
-| **Mauli Patel** | `p3` | anytime | Spider, E4, B5 CRUSH4SQL; waits for γ, k; e2e s44 | 3–5 h |
-| **Shalin** | `p4` | today | B6 JAR | 2–6 h |
+| Job | What it runs (T4 GPU; p4 CPU) | Status |
+|---|---|---|
+| `p1` | tune γ, k on BIRD train; end-to-end seed 42 | done |
+| `p2` | BIRD dev retrieval, budget + legacy documents | |
+| `p3` | SpiderUnion retrieval, E4, B5 CRUSH4SQL | |
+| `p4` | B6 JAR (CPU is enough) | |
+| `p5` | bird_pooled retrieval, budget + legacy (part of p2) | |
+| `p6` | end-to-end seed 43 (part of p2) | |
+| `p7` | end-to-end seed 44 (part of p3) | |
+
+Shalin tells each person which job to run. One machine per job, never two.
 
 Whoever finishes **last** combines everything (checks, analysis, report) into
 `schemascout_team/schemascout_results.zip`. Nobody has to do it by hand.
 
 **What you do**
-1. `Runtime → Change runtime type → T4 GPU` → Save (Shalin, p4: CPU).
-2. Cell 1: set **JOB** to your job. Everyone shares this notebook, so check JOB shows
-   **your** job right before you start.
-3. `Runtime → Run all`. Allow access to Google Drive when asked.
-4. Keep the tab open until the last cell prints **ALL DONE**.
+1. `File → Save a copy in Drive`, and work in that copy (in this shared notebook Colab
+   turns Run all off, and everyone shares the JOB box).
+2. `Runtime → Change runtime type → T4 GPU` → Save (p4: CPU).
+3. Cell 1: set **JOB** to your job.
+4. `Runtime → Run all`. Allow access to Google Drive when asked.
+5. Keep the tab open until the last cell prints **ALL DONE**.
 
 **How it runs**
 - Cells 1–4 set up by themselves (~15 min): code, Python packages, the Qwen 7B model.
 - Cell 5 is a safety check. If it says **PREFLIGHT FAILED**, nothing else runs: send
   Shalin a screenshot.
 - Cell 7 is the long run: one line per step; every finished part is saved at once in
-  `schemascout_team/<job>/`. Sachin and Mauli: if it says *Waiting for person 1's gamma
-  and k*, that is normal; it continues by itself when Manuj's tuning is saved.
-- Watch for boxes of `####` in the output: they say whom to message. Manuj: at
-  **TUNING SUCCESSFUL**, message Sachin and Mauli that they can run. Everyone: at
-  **FINISHED SUCCESSFULLY**, message Shalin.
+  `schemascout_team/`.
+- At **FINISHED SUCCESSFULLY** (a box of `####`), message Shalin.
 - Colab disconnected or hit a usage limit? Open the notebook and Run all again: finished
   work is skipped. Please do not edit any code.
 """),
         code("""
 # 1. Your job: pick it from the list
-JOB = 'p1'  #@param ['p1', 'p2', 'p3', 'p4', 'merge']
+JOB = 'p1'  #@param ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'merge']
 import os
 import subprocess
 
-assert JOB in ('p1', 'p2', 'p3', 'p4', 'merge'), JOB
+assert JOB in ('p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'merge'), JOB
 from google.colab import drive
 
 drive.mount('/content/drive')
@@ -89,10 +92,14 @@ if not os.path.isdir(TEAM):
                      'then Runtime -> Disconnect and delete runtime, and Run all again')
 REPO = '/content/schemascout'
 LOCAL = '/content/local'                                  # SQLite data: Colab disk
-WORK = f'{TEAM}/{JOB}'                                    # this job's results
+WORK = f'{TEAM}/{JOB}'                                    # this job's files
+# p5 and p6 are parts of p2, p7 of p3: their run files go into the parent's runs folder.
+RUNS = f"{TEAM}/{dict(p5='p2', p6='p2', p7='p3').get(JOB, JOB)}/runs"
+LLM_JOBS = ('p1', 'p3', 'p6', 'p7')                      # jobs that call Qwen
+GPU_JOBS = ('p1', 'p2', 'p3', 'p5', 'p6', 'p7')
 os.makedirs(WORK, exist_ok=True)
 os.environ.update(JOB=JOB, WORK=WORK, TEAM=TEAM, MPLBACKEND='Agg')
-print('job', JOB, '-> results in', WORK)
+print('job', JOB, '-> results in', RUNS if JOB != 'merge' else TEAM)
 """),
         code(f"""
 # 2. The code (inside this notebook: commit {commit}) and where everything goes
@@ -120,7 +127,7 @@ def link(rel, target):
 
 
 if JOB != 'merge':          # the merge works on this machine's disk
-    link('results/runs', f'{{WORK}}/runs')
+    link('results/runs', RUNS)
     link('results/tuning', f'{{WORK}}/tuning')
     link('.cache', f'{{WORK}}/cache')          # LLM answers, kept across disconnects
     link('indexes', f'{{WORK}}/indexes')
@@ -151,11 +158,11 @@ if JOB == 'p1':       # tune_e2e.py adds gamma and k here; p2 and p3 wait for th
 !.venv/bin/python -c "import torch, mip, schemascout; print('GPU:', torch.cuda.is_available())"
 """),
         code("""
-# 4. Ollama + Qwen2.5-7B-Instruct (p1, p2, p3 only; about 5 min)
+# 4. Ollama + Qwen2.5-7B-Instruct (only jobs that call it; about 5 min)
 import time
 import urllib.request
 
-if JOB in ('p1', 'p2', 'p3'):
+if JOB in LLM_JOBS:
     !apt-get -qq install -y zstd > /dev/null
     !curl -fsSL https://ollama.com/install.sh | sh > /dev/null
     subprocess.Popen(['ollama', 'serve'], stdout=open('/content/ollama.log', 'w'),
@@ -178,7 +185,7 @@ gpu = subprocess.run('nvidia-smi --query-gpu=name --format=csv,noheader', shell=
                      capture_output=True, text=True).stdout.strip()
 print('GPU:', gpu or 'none')
 os.environ['SCHEMASCOUT_DEVICE'] = 'cuda' if gpu else 'cpu'
-if not gpu and JOB in ('p1', 'p2', 'p3'):
+if not gpu and JOB in GPU_JOBS:
     problems.append('no GPU: Runtime -> Change runtime type -> T4 GPU (or Colab usage limit)')
 head = subprocess.run('git rev-parse --short HEAD', shell=True, capture_output=True,
                       text=True, cwd=REPO).stdout.strip()
@@ -192,7 +199,7 @@ tests = subprocess.run('.venv/bin/pytest -q', shell=True, capture_output=True, t
 print('tests:', tests.stdout.strip().splitlines()[-1])
 if tests.returncode:
     problems.append('tests failed')
-if JOB in ('p1', 'p2', 'p3') and gpu:
+if JOB in LLM_JOBS and gpu:
     !pip -q install ollama
     import ollama
     # A full-size prompt (about 7,000 tokens, context 8,192 as the agent uses), sent to
@@ -227,8 +234,9 @@ if rc != '0':
 """),
         code("""
 # 7. Where things are
-for p in ['p1', 'p2', 'p3', 'p4']:
-    print(p, 'finished' if os.path.exists(f'{TEAM}/{p}/DONE') else 'not finished yet')
+for p in ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']:
+    done = any(os.path.exists(f'{TEAM}/{p}/{m}') for m in ('DONE', 'PART_DONE'))
+    print(p, 'finished' if done else 'not finished yet')
 if os.path.exists(f'{TEAM}/schemascout_results.zip'):
     print('All results merged:', 'schemascout_team/schemascout_results.zip')
 print('ALL DONE: your part is saved in schemascout_team/' + JOB + '. You can close this tab.')

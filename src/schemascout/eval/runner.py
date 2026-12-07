@@ -50,10 +50,19 @@ def evaluate_retrieval(
     if pipeline.encoder is not None:  # batch-encode all queries once
         pipeline.encoder.warm([s.question for s in states] + [s.evidence for s in states])
         pipeline.encoder.warm([" ".join(p for p in (s.question, s.evidence) if p) for s in states])
+    # The ranking step does not depend on k when every k <= m (it always ranks the top
+    # max(m, k) = m tables), except for B5/B6, which pick k tables. So rank each question
+    # once and run only the structure step per k: same output, the reranker runs once
+    # instead of once per k.
+    rank_once = pipeline.cfg.retriever not in ("crush", "jar") and max(ks) <= pipeline.cfg.m
     rows = []
     for ex, state in zip(examples, states, strict=True):
+        ranked = pipeline.rank(state, max(ks)) if rank_once else None
         for k in ks:
-            out = pipeline.run(state, k=k)
+            if ranked is not None:  # copies: the structure step rescores in place
+                out = pipeline.structure([s.model_copy(deep=True) for s in ranked], k)
+            else:
+                out = pipeline.run(state, k=k)
             ranking = [s.table_id for s in out.ranking]
             m = RetrievalMetrics.per_question(ex.gold_tables, ranking, out.tables_sent)
             rows.append(

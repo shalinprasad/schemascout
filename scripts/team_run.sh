@@ -8,6 +8,12 @@
 #             -> waits for $TEAM/p1/tuned.yaml -> end-to-end seed 43
 #   p3 (GPU): step 3 retrieval on spider_union, E4, B5 CRUSH4SQL -> waits -> e2e seed 44
 #   p4 (CPU is enough): B6 JAR
+#   Split to finish sooner (each saves its runs into its parent's runs folder, so the
+#   merge finds them there; its indexes and LLM cache stay in its own folder):
+#   p2 = BIRD dev (budget + legacy) | p5 = bird_pooled (budget + legacy) | p6 = e2e seed 43
+#   p3 = spider_union, E4, B5        | p7 = e2e seed 44
+#   A part writes $TEAM/<job>/PART_DONE; when every part of a group has, the group's
+#   $TEAM/p2/DONE (p2, p5, p6) or $TEAM/p3/DONE (p3, p7) is written.
 #   Each job writes $TEAM/<job>/DONE at the end; whichever job finishes last sees all
 #   four and runs the merge (checks, missing FKs, error analysis, report) into
 #   $TEAM/schemascout_results.zip. JOB=merge runs only the merge (to repeat it by hand).
@@ -21,7 +27,7 @@
 # Stops at the first failure; re-running skips finished runs and finished indexes.
 set -euo pipefail
 PY=".venv/bin/python -W ignore"
-JOB="${JOB:?set JOB to p1, p2, p3, p4 or merge}"
+JOB="${JOB:?set JOB to p1 ... p7 or merge}"
 TEAM="${TEAM:?set TEAM to the shared drive folder}"
 step() { echo; echo "===== [$JOB] $* ($(date '+%H:%M:%S'))"; }
 # A message for the person at this machine: what to tell whom (easy to spot in the log).
@@ -33,14 +39,17 @@ say() {
 M="bm25,dense,b3,concat_evidence,b3_evidence,b4,state_aware"   # step 3 on BIRD
 E4="state_aware_fk,state_aware_join,full,full_rerank"
 BASE="--tuned configs/tuned_base.yaml"
+parent() { case "$1" in p5|p6) echo p2 ;; p7) echo p3 ;; *) echo "$1" ;; esac; }
+RUNS="$TEAM/$(parent "$JOB")/runs"   # where this job's run files go
 # Folders this job writes to (the notebook links most of them; create any missing one).
 mkdir -p "$TEAM/$JOB" results/runs results/tuning results/error_analysis docs data
 # p1-p4 must save into the shared drive (the notebook links results/ there): stop at once
 # rather than run for hours and leave the results on a Colab disk that gets erased.
 if [ "$JOB" != merge ]; then
-  for rel in runs tuning; do
-    [ "$(cd "results/$rel" && pwd -P)" = "$(cd "$TEAM/$JOB/$rel" 2>/dev/null && pwd -P)" ] \
-      || { echo "STOPPED: results/$rel is not linked to $TEAM/$JOB/$rel (run the notebook cells in order)"; exit 1; }
+  for pair in "runs:$RUNS" "tuning:$TEAM/$JOB/tuning"; do
+    rel="${pair%%:*}"; want="${pair#*:}"
+    [ "$(cd "results/$rel" && pwd -P)" = "$(cd "$want" 2>/dev/null && pwd -P)" ] \
+      || { echo "STOPPED: results/$rel is not linked to $want (run the notebook cells in order)"; exit 1; }
   done
 fi
 
@@ -140,17 +149,28 @@ p1)
   $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed 42
   ;;
 p2)
-  step "Data: BIRD dev and train (train only for the bird_pooled index), indexes"
-  bird_dev; bird_train
+  step "Data: BIRD dev, indexes"
+  bird_dev
   index bird; index bird --doc-layout legacy
-  index bird_pooled; index bird_pooled --doc-layout legacy
-  step "Step 3 retrieval on bird and bird_pooled"
+  step "Step 3 retrieval on bird"
   $PY scripts/run_retrieval.py --config configs/bird.yaml --methods "$M" $BASE
-  $PY scripts/run_retrieval.py --config configs/bird_pooled.yaml --methods "$M" $BASE
-  step "Legacy documents on bird and bird_pooled"
+  step "Legacy documents on bird"
   $PY scripts/run_retrieval.py --config configs/bird.yaml --methods "$M" --doc-layout legacy $BASE
+  ;;
+p5)
+  step "Data: BIRD dev and train (both make the bird_pooled index), indexes"
+  bird_dev; bird_train
+  index bird_pooled; index bird_pooled --doc-layout legacy
+  step "Step 3 retrieval on bird_pooled"
+  $PY scripts/run_retrieval.py --config configs/bird_pooled.yaml --methods "$M" $BASE
+  step "Legacy documents on bird_pooled"
   $PY scripts/run_retrieval.py --config configs/bird_pooled.yaml --methods "$M" --doc-layout legacy $BASE
-  e2e_after_p1 43
+  ;;
+p6|p7)
+  step "Data: BIRD dev, index"
+  bird_dev
+  index bird
+  if [ "$JOB" = p6 ]; then e2e_after_p1 43; else e2e_after_p1 44; fi
   ;;
 p3)
   step "Data: BIRD dev, Spider, indexes"
@@ -164,7 +184,6 @@ p3)
   step "B5 CRUSH4SQL"
   $PY scripts/run_retrieval.py --config configs/bird.yaml --methods b5_crush $BASE
   $PY scripts/run_retrieval.py --config configs/spider_union.yaml --methods b5_crush $BASE
-  e2e_after_p1 44
   ;;
 p4)
   step "Data: BIRD dev, Spider, JAR decompositions, indexes"
@@ -180,17 +199,28 @@ merge)
   step "Done"
   exit 0
   ;;
-*) echo "JOB must be p1, p2, p3, p4 or merge"; exit 1 ;;
+*) echo "JOB must be p1 ... p7 or merge"; exit 1 ;;
 esac
-touch "$TEAM/$JOB/DONE"
-step "Finished $JOB (marked $TEAM/$JOB/DONE)"
-left="$(for p in p1 p2 p3 p4; do [ -f "$TEAM/$p/DONE" ] || printf '%s ' "$p"; done)"
+# Mark this job done. A part of p2 or p3 marks itself, then the group if every part is
+# done (checked a few times: Drive shows another machine's file after a short delay).
+group_done() {
+  touch "$TEAM/$JOB/PART_DONE"
+  for _ in 1 2 3 4 5; do
+    missing=""
+    for p in "${@:2}"; do [ -f "$TEAM/$p/PART_DONE" ] || missing="$missing $p"; done
+    [ -z "$missing" ] && { touch "$TEAM/$1/DONE"; return 0; }
+    sleep 60
+  done
+  echo "$1 is complete when these parts finish too:$missing"
+}
 case "$JOB" in
-  p1) tell="Manuj, please message Shalin: 'p1 is done.'" ;;
-  p2) tell="Sachin, please message Shalin: 'p2 is done.'" ;;
-  p3) tell="Mauli, please message Shalin: 'p3 is done.'" ;;
-  *) tell="(Shalin's own job)" ;;
+  p2|p5|p6) group_done p2 p2 p5 p6 ;;
+  p3|p7) group_done p3 p3 p7 ;;
+  *) touch "$TEAM/$JOB/DONE" ;;
 esac
-say "$JOB FINISHED SUCCESSFULLY. $tell" "Still to finish: ${left:-none, so this machine merges everything now}"
+step "Finished $JOB"
+left="$(for p in p1 p4; do [ -f "$TEAM/$p/DONE" ] || printf '%s ' "$p"; done
+        for p in p2 p3 p5 p6 p7; do [ -f "$TEAM/$p/PART_DONE" ] || printf '%s ' "$p"; done)"
+say "$JOB FINISHED SUCCESSFULLY. Please message Shalin: '$JOB is done.'" "Still to finish: ${left:-none, so this machine merges everything now}"
 merge_if_last
 step "Done"
