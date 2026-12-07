@@ -38,51 +38,25 @@ def md(src: str) -> dict:
 def notebook(commit: str, bundle_b64: str) -> dict:
     cells = [
         md("""
-# SchemaScout team run: read this first
+# SchemaScout: everything left, in one go
 
-Everyone presses **Run all** once. Results save themselves in the shared drive
-**schemascout_team**; nothing to download or send. The jobs pass the baton through it:
+1. `Runtime → Change runtime type` → **A100 GPU** (or **L4**; T4 works but is slower) → Save.
+2. `Runtime → Run all`. Allow access to Google Drive when asked.
+3. Keep the tab open. Cell 6 prints progress every 5 minutes and ends with
+   **ALL FOUR JOBS ARE MERGED**: `schemascout_team/schemascout_results.zip` has everything.
 
-| Job | What it runs (T4 GPU; p4 CPU) | Status |
-|---|---|---|
-| `p1` | tune γ, k on BIRD train; end-to-end seed 42 | done |
-| `p2` | BIRD dev retrieval, budget + legacy documents | |
-| `p3` | SpiderUnion retrieval, E4, B5 CRUSH4SQL | |
-| `p4` | B6 JAR (CPU is enough) | |
-| `p5` | bird_pooled retrieval, budget + legacy (part of p2) | |
-| `p6` | end-to-end seed 43 (part of p2) | |
-| `p7` | end-to-end seed 44 (part of p3) | |
-
-Shalin tells each person which job to run. One machine per job, never two.
-
-Whoever finishes **last** combines everything (checks, analysis, report) into
-`schemascout_team/schemascout_results.zip`. Nobody has to do it by hand.
-
-**What you do**
-1. `File → Save a copy in Drive`, and work in that copy (in this shared notebook Colab
-   turns Run all off, and everyone shares the JOB box).
-2. `Runtime → Change runtime type → T4 GPU` → Save (p4: CPU).
-3. Cell 1: set **JOB** to your job.
-4. `Runtime → Run all`. Allow access to Google Drive when asked.
-5. Keep the tab open until the last cell prints **ALL DONE**.
-
-**How it runs**
-- Cells 1–4 set up by themselves (~15 min): code, Python packages, the Qwen 7B model.
-- Cell 5 is a safety check. If it says **PREFLIGHT FAILED**, nothing else runs: send
-  Shalin a screenshot.
-- Cell 7 is the long run: one line per step; every finished part is saved at once in
-  `schemascout_team/`.
-- At **FINISHED SUCCESSFULLY** (a box of `####`), message Shalin.
-- Colab disconnected or hit a usage limit? Open the notebook and Run all again: finished
-  work is skipped. Please do not edit any code.
+JOB `all` (default) copies every finished run from the shared drive (skipped), builds
+the data and indexes, runs the rest in parallel lanes (BIRD retrieval; SpiderUnion, E4,
+JAR; end-to-end seeds 43 and 44 + CRUSH4SQL), then merges with p1. Disconnected? Run all
+again: finished runs are skipped. Jobs p1–p7 are the old per-person split.
 """),
         code("""
 # 1. Your job: pick it from the list
-JOB = 'p1'  #@param ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'merge']
+JOB = 'all'  #@param ['all', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'merge']
 import os
 import subprocess
 
-assert JOB in ('p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'merge'), JOB
+assert JOB in ('all', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'merge'), JOB
 from google.colab import drive
 
 drive.mount('/content/drive')
@@ -95,8 +69,8 @@ LOCAL = '/content/local'                                  # SQLite data: Colab d
 WORK = f'{TEAM}/{JOB}'                                    # this job's files
 # p5 and p6 are parts of p2, p7 of p3: their run files go into the parent's runs folder.
 RUNS = f"{TEAM}/{dict(p5='p2', p6='p2', p7='p3').get(JOB, JOB)}/runs"
-LLM_JOBS = ('p1', 'p3', 'p6', 'p7')                      # jobs that call Qwen
-GPU_JOBS = ('p1', 'p2', 'p3', 'p5', 'p6', 'p7')
+LLM_JOBS = ('all', 'p1', 'p3', 'p6', 'p7')               # jobs that call Qwen
+GPU_JOBS = ('all', 'p1', 'p2', 'p3', 'p5', 'p6', 'p7')
 os.makedirs(WORK, exist_ok=True)
 os.environ.update(JOB=JOB, WORK=WORK, TEAM=TEAM, MPLBACKEND='Agg')
 print('job', JOB, '-> results in', RUNS if JOB != 'merge' else TEAM)
@@ -129,8 +103,12 @@ def link(rel, target):
 if JOB != 'merge':          # the merge works on this machine's disk
     link('results/runs', RUNS)
     link('results/tuning', f'{{WORK}}/tuning')
-    link('.cache', f'{{WORK}}/cache')          # LLM answers, kept across disconnects
-    link('indexes', f'{{WORK}}/indexes')
+    if JOB == 'all':   # several processes at once: SQLite cache and indexes on local disk
+        link('.cache', f'{{LOCAL}}/cache')
+        link('indexes', f'{{LOCAL}}/indexes')
+    else:
+        link('.cache', f'{{WORK}}/cache')      # LLM answers, kept across disconnects
+        link('indexes', f'{{WORK}}/indexes')
     link('results/error_analysis', f'{{LOCAL}}/error_analysis')
 for name in ['bird', 'bird_train', 'spider', 'jar']:
     link(f'data/{{name}}', f'{{LOCAL}}/{{name}}')
@@ -165,8 +143,10 @@ import urllib.request
 if JOB in LLM_JOBS:
     !apt-get -qq install -y zstd > /dev/null
     !curl -fsSL https://ollama.com/install.sh | sh > /dev/null
+    # One request at a time (as in every earlier run), so answers do not depend on
+    # what else is running.
     subprocess.Popen(['ollama', 'serve'], stdout=open('/content/ollama.log', 'w'),
-                     stderr=subprocess.STDOUT)
+                     stderr=subprocess.STDOUT, env={**os.environ, 'OLLAMA_NUM_PARALLEL': '1'})
     for _ in range(30):
         try:
             urllib.request.urlopen('http://127.0.0.1:11434')

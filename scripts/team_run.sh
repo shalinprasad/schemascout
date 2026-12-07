@@ -74,18 +74,20 @@ e2e_after_p1() {
   $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed "$1"
 }
 
+# Folders whose runs the merge combines: the four people's jobs, or (JOB=all) p1 + all.
+SRC="p1 p2 p3 p4"
 merge() {
-  step "Merge: every person's runs (works on this machine's disk, results go to $TEAM)"
+  step "Merge: runs from $SRC (works on this machine's disk, results go to $TEAM)"
   # Everything the merge reads must be there; say exactly what is missing.
   need=("$TEAM/p1/tuned.yaml" "$TEAM/base/bird_train_tune.json")
-  for p in p1 p2 p3 p4; do need+=("$TEAM/$p/DONE" "$TEAM/$p/runs"); done
+  for p in $SRC; do need+=("$TEAM/$p/DONE" "$TEAM/$p/runs"); done
   for f in "${need[@]}"; do [ -e "$f" ] || { echo "MERGE STOPPED: missing $f"; exit 1; }; done
   ls "$TEAM/p1/tuning/"*.json > /dev/null 2>&1 || { echo "MERGE STOPPED: no files in $TEAM/p1/tuning"; exit 1; }
   # Each run file comes from exactly one person; the same name twice means a mix-up.
-  dup="$(cd "$TEAM" && ls p1/runs p2/runs p3/runs p4/runs | grep -E '\.jsonl$' | sort | uniq -d)"
+  dup="$(cd "$TEAM" && for p in $SRC; do ls "$p/runs"; done | grep -E '\.jsonl$' | sort | uniq -d)"
   [ -z "$dup" ] || { echo "run files from two people: $dup"; exit 1; }
   for rel in runs tuning error_analysis; do rm -rf "results/$rel"; mkdir -p "results/$rel"; done
-  for p in p1 p2 p3 p4; do
+  for p in $SRC; do
     cp "$TEAM/$p/runs/"* results/runs/ 2>/dev/null || true   # a job may have none
     echo "$p: $(ls "$TEAM/$p/runs" | grep -c '\.jsonl$') run files"
   done
@@ -196,6 +198,66 @@ p4)
   ;;
 merge)
   merge
+  step "Done"
+  exit 0
+  ;;
+all)
+  # Everything still to do, on one machine, in parallel lanes; then the merge.
+  step "Finished runs from the team (skipped below): copying into $RUNS"
+  for p in p2 p3 p4 p5 p6 p7; do
+    [ -d "$TEAM/$p/runs" ] && cp -n "$TEAM/$p/runs/"* results/runs/ 2>/dev/null || true
+  done
+  echo "$(ls results/runs | grep -c '\.jsonl$') run files already done"
+  step "Data and indexes"
+  bird_dev; bird_train; spider
+  if [ ! -f data/jar/spider/decomp.json ]; then make data-baselines; fi
+  index bird; index bird --doc-layout legacy
+  index bird_pooled; index bird_pooled --doc-layout legacy
+  index spider_union
+  rm -f configs/tuned.yaml && cp "$TEAM/p1/tuned.yaml" configs/tuned.yaml
+  $PY scripts/course_checks.py tuned
+  R() { $PY scripts/run_retrieval.py --config "configs/$1.yaml" --methods "$2" "${@:3}" $BASE; }
+  E2E() { $PY scripts/run_e2e.py --config configs/bird.yaml --sample-seed "$1"; }
+  lane_bird() { R bird "$M"; R bird "$M" --doc-layout legacy
+                R bird_pooled "$M"; R bird_pooled "$M" --doc-layout legacy; }
+  lane_spider() { R spider_union bm25,dense,b3,b4,state_aware; R bird "$E4"; R spider_union "$E4"
+                  R bird b6_jar; R spider_union b6_jar; }
+  lane_llm1() { E2E 43; R bird b5_crush; }
+  lane_llm2() { E2E 44; R spider_union b5_crush; }
+  # A big GPU (>= 20 GB) runs four lanes at once; a smaller one two (memory).
+  gpu_mb="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1)"
+  if [ "${gpu_mb:-0}" -ge 20000 ]; then lanes="bird spider llm1 llm2"
+  else
+    lane_retr() { lane_bird; lane_spider; }; lane_llm() { lane_llm1; lane_llm2; }
+    lanes="retr llm"
+  fi
+  LOGS=/content/local/logs; [ -d /content ] || LOGS="$(mktemp -d)"; mkdir -p "$LOGS"
+  step "Running lanes in parallel: $lanes (GPU ${gpu_mb:-?} MB); logs in $LOGS"
+  pids=""
+  for l in $lanes; do (set -e; "lane_$l") > "$LOGS/$l.log" 2>&1 & pids="$pids $l:$!"; done
+  # Progress every 5 minutes until every lane has ended.
+  while :; do
+    alive=0; for lp in $pids; do kill -0 "${lp#*:}" 2>/dev/null && alive=1; done
+    [ $alive = 1 ] || break
+    echo "[$(date '+%H:%M')] $(ls results/runs | grep -c '\.jsonl$') run files done"
+    for l in $lanes; do echo "   $l: $(grep -E ' -> |^==|=====' "$LOGS/$l.log" | tail -1 | cut -c1-110)"; done
+    for _ in $(seq 30); do
+      alive=0; for lp in $pids; do kill -0 "${lp#*:}" 2>/dev/null && alive=1; done
+      [ $alive = 1 ] || break; sleep 10
+    done
+  done
+  failed=""
+  for lp in $pids; do wait "${lp#*:}" || failed="$failed ${lp%%:*}"; done
+  cp "$LOGS/"*.log "$TEAM/$JOB/" 2>/dev/null || true
+  if [ -n "$failed" ]; then
+    for l in $failed; do echo "----- lane $l failed; end of its log:"; tail -25 "$LOGS/$l.log"; done
+    say "STOPPED: lane(s)$failed failed. Send Claude a screenshot of the lines above." \
+        "Run all again later skips every finished run."
+    exit 1
+  fi
+  touch "$TEAM/$JOB/DONE"
+  say "ALL RUNS FINISHED. Now merging (checks, analysis, report, zip)."
+  SRC="p1 all"; merge
   step "Done"
   exit 0
   ;;
