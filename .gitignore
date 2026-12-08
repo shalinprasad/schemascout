@@ -42,3 +42,6 @@ results/runs/
 .idea/
 .DS_Store
 .ipynb_checkpoints/
+
+# Final merged results downloaded from the team run (run files are data, never committed)
+final_results/
