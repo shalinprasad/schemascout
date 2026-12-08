@@ -104,3 +104,31 @@ def test_isolated_solve_same_result_and_crash_gives_fallback(tiny_catalog, monke
         plain = sel.select(state, cands, 2)
         monkeypatch.setenv("SCHEMASCOUT_JAR_ISOLATE", "1")
         assert sel.select(state, cands, 2) == plain
+
+
+class _HangInChildModel:
+    """Hangs when solved in a forked child, solves at once in the parent process."""
+
+    def __init__(self) -> None:
+        import os
+
+        self.parent = os.getpid()
+
+    def optimize(self, max_seconds: float):  # noqa: ANN201
+        import os
+        import time
+        from types import SimpleNamespace
+
+        if os.getpid() != self.parent:
+            time.sleep(3600)
+        return SimpleNamespace(name="OPTIMAL")
+
+
+def test_hung_solver_child_is_retried_then_solved_in_process() -> None:
+    from types import SimpleNamespace
+
+    from schemascout.retrieval.jar import _solve_isolated
+
+    xs = [SimpleNamespace(x=1.0), SimpleNamespace(x=0.0)]
+    got = _solve_isolated(_HangInChildModel(), xs, 1.0, hang_s=0.5, tries=2)
+    assert got == ("OPTIMAL", [1.0, 0.0])

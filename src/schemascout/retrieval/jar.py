@@ -31,7 +31,10 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import signal
 import sys
+import time
 from functools import lru_cache
 
 import numpy as np
@@ -58,33 +61,64 @@ def load_decompositions(cfg: Config) -> dict[str, list[str]]:
     return {_key(r["question"]): [str(x) for x in d] for r, d in zip(rows, decomp, strict=False)}
 
 
-def _solve_isolated(m, xs: list, max_seconds: float) -> tuple[str, list | None]:  # noqa: ANN001
+def _solve_isolated(
+    m,  # noqa: ANN001 - a mip.Model
+    xs: list,
+    max_seconds: float,
+    hang_s: float | None = None,
+    tries: int = 3,
+) -> tuple[str, list | None]:
     """Solve `m` in a forked child and return (status name, values of `xs`).
 
     CBC sometimes crashes (SIGSEGV) inside its C library, which kills the whole process.
     In a child process a crash only ends the child: the parent gets ("CRASHED", None)
     and JAR uses its fallback for that one solve. Same model, seed and time limit, so a
     solve that does not crash gives the same result as solving in-process.
+
+    A forked child can also hang before solving (a lock held by another thread of the
+    parent at fork time). A child silent for `hang_s` seconds is killed and the solve
+    is tried again; after `tries` hangs it is solved in-process. Either way the answer
+    is the real solve's, so hangs do not change results.
     """
-    r, w = os.pipe()
-    pid = os.fork()
-    if pid == 0:  # child: solve, send status and values, exit without cleanup
-        try:
-            os.close(r)
-            st = m.optimize(max_seconds=max_seconds)
-            with os.fdopen(w, "w") as fh:
-                fh.write(json.dumps([st.name, [v.x for v in xs]]))
-        finally:
-            os._exit(0)
-    os.close(w)
-    with os.fdopen(r) as fh:
-        data = fh.read()
-    os.waitpid(pid, 0)
-    if not data:
-        print("[jar] CBC crashed on one solve; using the fallback ranking", file=sys.stderr)
-        return "CRASHED", None
-    name, vals = json.loads(data)
-    return name, vals
+    hang_s = hang_s if hang_s is not None else 2 * max_seconds + 60
+    for _ in range(tries):
+        r, w = os.pipe()
+        pid = os.fork()
+        if pid == 0:  # child: solve, send status and values, exit without cleanup
+            try:
+                os.close(r)
+                st = m.optimize(max_seconds=max_seconds)
+                with os.fdopen(w, "w") as fh:
+                    fh.write(json.dumps([st.name, [v.x for v in xs]]))
+            finally:
+                os._exit(0)
+        os.close(w)
+        chunks, deadline, hung = [], time.monotonic() + hang_s, False
+        with os.fdopen(r, "rb") as fh:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([fh], [], [], left)[0]:
+                    hung = True
+                    break
+                chunk = os.read(fh.fileno(), 1 << 16)
+                if not chunk:  # child closed the pipe: finished or crashed
+                    break
+                chunks.append(chunk)
+        if hung:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            print("[jar] solver child hung; killed it and retrying", file=sys.stderr)
+            continue
+        os.waitpid(pid, 0)
+        data = b"".join(chunks)
+        if not data:
+            print("[jar] CBC crashed on one solve; using the fallback ranking", file=sys.stderr)
+            return "CRASHED", None
+        name, vals = json.loads(data)
+        return name, vals
+    print("[jar] solver child hung every time; solving in-process", file=sys.stderr)
+    st = m.optimize(max_seconds=max_seconds)
+    return st.name, [v.x for v in xs]
 
 
 def _key(question: str) -> str:
