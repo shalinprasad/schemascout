@@ -132,3 +132,24 @@ def test_hung_solver_child_is_retried_then_solved_in_process() -> None:
     xs = [SimpleNamespace(x=1.0), SimpleNamespace(x=0.0)]
     got = _solve_isolated(_HangInChildModel(), xs, 1.0, hang_s=0.5, tries=2)
     assert got == ("OPTIMAL", [1.0, 0.0])
+
+
+def test_jar_column_values_with_non_utf8_text(tmp_path) -> None:
+    import sqlite3
+
+    from schemascout.retrieval.jar import JarSelector
+
+    db = tmp_path / "latin.sqlite"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE people (id INTEGER PRIMARY KEY, first_name TEXT)")
+    conn.execute(
+        "INSERT INTO people VALUES (1, CAST(? AS TEXT))", ("Selin G\xfclseren".encode("latin-1"),)
+    )
+    conn.execute("INSERT INTO people VALUES (2, 'Ann')")
+    conn.commit()
+    conn.close()
+    cat = SchemaCatalog()
+    cat.add_sqlite("latin", db)
+    sel = JarSelector(cat, FakeEncoder(), Config.load(None).jar)
+    vals, uniq = sel._column("latin.people", "first_name")
+    assert vals == frozenset({"Selin Glseren", "Ann"}) and uniq == 1.0

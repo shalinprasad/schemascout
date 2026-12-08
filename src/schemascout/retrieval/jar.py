@@ -183,6 +183,9 @@ class JarSelector:
         """(distinct values up to max_values, uniqueness = distinct / rows)."""
         t = self.catalog.get(tid)
         conn = connect_ro(self.catalog.db_paths[t.db_id])
+        # Some Spider databases hold non-UTF-8 text; drop invalid bytes (as Spider's own
+        # evaluation code does). Valid UTF-8 text is read exactly as before.
+        conn.text_factory = lambda b: b.decode("utf-8", errors="ignore")
         try:
             q = f'"{col}"'
             n_rows, n_dist, has_null = conn.execute(
