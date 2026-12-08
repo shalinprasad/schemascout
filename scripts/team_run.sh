@@ -223,8 +223,10 @@ all)
   # Retrieved evidence (BIRD train top-1) instead of BIRD's hand-written one (Milestone 1).
   EVR="concat_evidence,state_aware,full,full_rerank"
   lane_spider() { R spider_union bm25,dense,b3,b4,state_aware; R bird "$E4"; R spider_union "$E4"
-                  R bird "$EVR" --evidence retrieved
-                  R bird b6_jar; R spider_union b6_jar; }
+                  R bird "$EVR" --evidence retrieved; }
+  # B6 JAR runs alone after the other lanes: it needs a lot of memory (12 GB on BIRD),
+  # and the first run crashed while it ran next to them.
+  lane_jar() { R bird b6_jar; R spider_union b6_jar; }
   lane_llm1() { E2E 43; R bird b5_crush; }
   lane_llm2() { E2E 44; R spider_union b5_crush; }
   # A big GPU (>= 20 GB) runs four lanes at once; a smaller one two (memory).
@@ -235,15 +237,30 @@ all)
     lanes="retr llm"
   fi
   LOGS=/content/local/logs; [ -d /content ] || LOGS="$(mktemp -d)"; mkdir -p "$LOGS"
-  step "Running lanes in parallel: $lanes (GPU ${gpu_mb:-?} MB); logs in $LOGS"
+  # Qwen's answers (.cache/llm) are on local disk; a copy on Drive, refreshed every
+  # 5 minutes, means a crash does not lose them (same answers: temperature 0).
+  CACHE_TGZ="$TEAM/$JOB/llm_cache.tgz"
+  if [ -f "$CACHE_TGZ" ]; then
+    mkdir -p .cache && tar xzf "$CACHE_TGZ" -C .cache && echo "restored Qwen answers from $CACHE_TGZ"
+  fi
+  save_state() {   # logs and Qwen answers to Drive (written whole, then renamed)
+    cp "$LOGS/"*.log "$TEAM/$JOB/" 2>/dev/null || true
+    if [ -d .cache/llm ]; then
+      tar czf /tmp/llm_cache.tgz -C .cache llm 2>/dev/null \
+        && cp /tmp/llm_cache.tgz "$CACHE_TGZ.tmp" && mv -f "$CACHE_TGZ.tmp" "$CACHE_TGZ" || true
+    fi
+  }
+  run_lanes() {
+  step "Running lanes in parallel: $1 (GPU ${gpu_mb:-?} MB); logs in $LOGS"
   pids=""
-  for l in $lanes; do (set -e; "lane_$l") > "$LOGS/$l.log" 2>&1 & pids="$pids $l:$!"; done
+  for l in $1; do (set -e; "lane_$l") > "$LOGS/$l.log" 2>&1 & pids="$pids $l:$!"; done
   # Progress every 5 minutes until every lane has ended.
   while :; do
     alive=0; for lp in $pids; do kill -0 "${lp#*:}" 2>/dev/null && alive=1; done
     [ $alive = 1 ] || break
     echo "[$(date '+%H:%M')] $(ls results/runs | grep -c '\.jsonl$') run files done"
-    for l in $lanes; do echo "   $l: $(grep -E ' -> |^==|=====' "$LOGS/$l.log" | tail -1 | cut -c1-110)"; done
+    save_state
+    for l in $1; do echo "   $l: $(grep -E ' -> |^==|=====' "$LOGS/$l.log" | tail -1 | cut -c1-110)"; done
     for _ in $(seq 30); do
       alive=0; for lp in $pids; do kill -0 "${lp#*:}" 2>/dev/null && alive=1; done
       [ $alive = 1 ] || break; sleep 10
@@ -251,13 +268,16 @@ all)
   done
   failed=""
   for lp in $pids; do wait "${lp#*:}" || failed="$failed ${lp%%:*}"; done
-  cp "$LOGS/"*.log "$TEAM/$JOB/" 2>/dev/null || true
+  save_state
   if [ -n "$failed" ]; then
     for l in $failed; do echo "----- lane $l failed; end of its log:"; tail -25 "$LOGS/$l.log"; done
     say "STOPPED: lane(s)$failed failed. Send Claude a screenshot of the lines above." \
         "Run all again later skips every finished run."
     exit 1
   fi
+  }
+  run_lanes "$lanes"
+  run_lanes jar
   touch "$TEAM/$JOB/DONE"
   say "ALL RUNS FINISHED. Now merging (checks, analysis, report, zip)."
   SRC="p1 all"; merge
