@@ -8,10 +8,13 @@ evaluated on all their questions; BIRD train is only for tuning (scripts/tune.py
 is refused here. On BIRD, every gold table must be in the index or the run stops.
 """
 
+import fcntl
+import os
 from pathlib import Path
 
 import typer
 
+from schemascout.eval.parallel import evaluate_retrieval_parallel
 from schemascout.eval.runner import evaluate_retrieval, summarize
 from schemascout.utils.config import Config
 from schemascout.utils.tracer import Tracer, completed_run, run_metadata
@@ -84,14 +87,29 @@ def main(
             / "runs"
             / f"retrieval__{cfg.dataset}{suffix}__{method}.jsonl"
         )
-        if not overwrite and completed_run(out, cfg, len(examples) * len(cfg.eval.ks)):
+        n_rows = len(examples) * len(cfg.eval.ks)
+        if not overwrite and completed_run(out, cfg, n_rows):
             typer.echo(f"{cfg.dataset}{suffix} {method:16s} done already -> {out.name} (skipped)")
             continue
-        if cfg.retriever == "crush" and llm is None:
-            llm = make_llm(cfg)
-        catalog = load_catalog(cfg)
-        pipe = make_pipeline(cfg, catalog, encoder, llm)
-        rows = evaluate_retrieval(pipe, examples, lambda e: ev_cache[e.qid], cfg.eval.ks)
+        lock = None
+        if cfg.retriever == "jar":
+            # B6 is slow: one process at a time per output (a second one waits here and
+            # then finds the run done), several workers, and a checkpoint to resume from.
+            lock = open(f"/tmp/{out.name}.lock", "w")  # noqa: SIM115 - held until written
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not overwrite and completed_run(out, cfg, n_rows):
+                typer.echo(f"{cfg.dataset}{suffix} {method:16s} done already -> {out.name}")
+                lock.close()
+                continue
+            workers = int(os.environ.get("SCHEMASCOUT_JAR_WORKERS", "1"))
+            ckpt = out.with_name(out.name + ".partial")
+            rows = evaluate_retrieval_parallel(cfg, examples, ev_cache, cfg.eval.ks, ckpt, workers)
+        else:
+            if cfg.retriever == "crush" and llm is None:
+                llm = make_llm(cfg)
+            catalog = load_catalog(cfg)
+            pipe = make_pipeline(cfg, catalog, encoder, llm)
+            rows = evaluate_retrieval(pipe, examples, lambda e: ev_cache[e.qid], cfg.eval.ks)
         summary = summarize(rows)
         meta = run_metadata(
             cfg,
@@ -106,6 +124,9 @@ def main(
         with Tracer(out, meta) as tr:
             for r in rows:
                 tr.write(r)
+        if lock is not None:
+            out.with_name(out.name + ".partial").unlink(missing_ok=True)
+            lock.close()
         line = " ".join(f"C@{k}={summary[f'k={k}']['coverage']:.3f}" for k in cfg.eval.ks)
         typer.echo(f"{cfg.dataset}{suffix} {method:16s} {line}  -> {out.name}")
 
