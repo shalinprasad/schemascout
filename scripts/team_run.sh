@@ -224,8 +224,9 @@ all)
   EVR="concat_evidence,state_aware,full,full_rerank"
   lane_spider() { R spider_union bm25,dense,b3,b4,state_aware; R bird "$E4"; R spider_union "$E4"
                   R bird "$EVR" --evidence retrieved; }
-  # B6 JAR runs alone after the other lanes: it needs a lot of memory (12 GB on BIRD),
-  # and the first run crashed while it ran next to them.
+  # B6 JAR: CPU only, several worker processes, and a checkpoint on Drive (one line per
+  # finished question), so it runs next to the GPU lanes and a restart resumes it.
+  export SCHEMASCOUT_JAR_WORKERS="${SCHEMASCOUT_JAR_WORKERS:-$(( $(nproc) > 6 ? $(nproc) - 4 : 2 ))}"
   lane_jar() { R bird b6_jar; R spider_union b6_jar; }
   lane_llm1() { E2E 43; R bird b5_crush; }
   lane_llm2() { E2E 44; R spider_union b5_crush; }
@@ -276,8 +277,7 @@ all)
     exit 1
   fi
   }
-  run_lanes "$lanes"
-  run_lanes jar
+  run_lanes "$lanes jar"
   touch "$TEAM/$JOB/DONE"
   say "ALL RUNS FINISHED. Now merging (checks, analysis, report, zip)."
   SRC="p1 all"; merge
