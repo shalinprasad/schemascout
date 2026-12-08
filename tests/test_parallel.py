@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from conftest import FakeEncoder
 from schemascout.catalog import SchemaCatalog
@@ -71,3 +74,33 @@ def test_parallel_matches_plain_loop_and_resumes(tiny_db, tmp_path) -> None:
     again = evaluate_retrieval_parallel(cfg, exs, ev, ks, ckpt, workers=2, init=init)
     assert json.loads(json.dumps(again)) == json.loads(json.dumps(plain))
     assert set(read_checkpoint(ckpt, len(ks))) == {"q1", "q2", "q3", "q4"}
+
+
+class _CrashingModel:
+    """Stands in for a mip model whose CBC solve crashes the process."""
+
+    def optimize(self, max_seconds: float) -> None:
+        import os
+        import signal
+
+        os.kill(os.getpid(), signal.SIGSEGV)
+
+
+def test_isolated_solve_same_result_and_crash_gives_fallback(tiny_catalog, monkeypatch) -> None:
+    from schemascout.models import State
+    from schemascout.retrieval.jar import JarSelector, _solve_isolated
+
+    assert _solve_isolated(_CrashingModel(), [], 1.0) == ("CRASHED", None)
+    if not sys.platform.startswith("linux"):
+        pytest.skip("fork without exec is unreliable on macOS; checked on Linux (Colab)")
+    cfg = Config.load(None).jar.model_copy(update={"candidates": 6})
+    sel = JarSelector(tiny_catalog, FakeEncoder(), cfg)
+    pipe = RetrievalPipeline(Config.load(None, retriever="dense"), tiny_catalog, FakeEncoder())
+    for q, _, _ in QUESTIONS:
+        state = State(question=q, db_id="erp")
+        cands = pipe.rank(state, 6)
+        monkeypatch.delenv("SCHEMASCOUT_JAR_ISOLATE", raising=False)
+        monkeypatch.setattr("sys.platform", "darwin")
+        plain = sel.select(state, cands, 2)
+        monkeypatch.setenv("SCHEMASCOUT_JAR_ISOLATE", "1")
+        assert sel.select(state, cands, 2) == plain

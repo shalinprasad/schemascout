@@ -30,6 +30,8 @@ What differs (same rules as every other method here):
 from __future__ import annotations
 
 import json
+import os
+import sys
 from functools import lru_cache
 
 import numpy as np
@@ -54,6 +56,35 @@ def load_decompositions(cfg: Config) -> dict[str, list[str]]:
     decomp = json.loads((folder / "decomp.json").read_text())
     rows = json.loads((folder / "dev.json").read_text())
     return {_key(r["question"]): [str(x) for x in d] for r, d in zip(rows, decomp, strict=False)}
+
+
+def _solve_isolated(m, xs: list, max_seconds: float) -> tuple[str, list | None]:  # noqa: ANN001
+    """Solve `m` in a forked child and return (status name, values of `xs`).
+
+    CBC sometimes crashes (SIGSEGV) inside its C library, which kills the whole process.
+    In a child process a crash only ends the child: the parent gets ("CRASHED", None)
+    and JAR uses its fallback for that one solve. Same model, seed and time limit, so a
+    solve that does not crash gives the same result as solving in-process.
+    """
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # child: solve, send status and values, exit without cleanup
+        try:
+            os.close(r)
+            st = m.optimize(max_seconds=max_seconds)
+            with os.fdopen(w, "w") as fh:
+                fh.write(json.dumps([st.name, [v.x for v in xs]]))
+        finally:
+            os._exit(0)
+    os.close(w)
+    with os.fdopen(r) as fh:
+        data = fh.read()
+    os.waitpid(pid, 0)
+    if not data:
+        print("[jar] CBC crashed on one solve; using the fallback ranking", file=sys.stderr)
+        return "CRASHED", None
+    name, vals = json.loads(data)
+    return name, vals
 
 
 def _key(question: str) -> str:
@@ -259,11 +290,17 @@ class JarSelector:
             for (i, j, k_, l_), (cv, _, cr) in c.items()
         )
         m.objective = mip.maximize(obj)
-        status = m.optimize(max_seconds=self.cfg.time_limit_s)
-        self.last_status = status.name
-        if status not in (mip.OptimizationStatus.OPTIMAL, mip.OptimizationStatus.FEASIBLE):
+        # On Linux (the Colab runs) the solve runs in a child process, so a CBC crash
+        # gives the fallback instead of killing the run; elsewhere it runs in-process.
+        if sys.platform.startswith("linux") or os.environ.get("SCHEMASCOUT_JAR_ISOLATE"):
+            name, xs = _solve_isolated(m, list(b), self.cfg.time_limit_s)
+        else:
+            st = m.optimize(max_seconds=self.cfg.time_limit_s)
+            name, xs = st.name, [v.x for v in b]
+        self.last_status = name
+        if name not in ("OPTIMAL", "FEASIBLE"):
             return None
-        chosen = [top[i] for i in range(n_t) if b[i].x is not None and b[i].x > 0.5]
+        chosen = [top[i] for i in range(n_t) if xs[i] is not None and xs[i] > 0.5]
         return chosen if len(chosen) == k else None
 
 
